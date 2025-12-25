@@ -1,0 +1,546 @@
+# Natural Language Interaction in Robotics
+
+## Introduction to Natural Language for Robots
+
+Natural language interaction enables robots to understand and respond to human commands expressed in everyday language. This capability is essential for Vision-Language-Action (VLA) systems that bridge human intentions and robotic actions.
+
+![Natural Language Pipeline](pathname:///docs/assets/diagrams/natural-language-pipeline.png)
+
+## Language Understanding Pipeline
+
+The natural language interaction pipeline processes human commands through multiple stages:
+
+### 1. Speech Recognition (Optional)
+
+For voice-based interaction, speech must first be converted to text:
+
+```python
+import speech_recognition as sr
+import torch
+import torch.nn as nn
+
+class SpeechToText:
+    def __init__(self):
+        self.recognizer = sr.Recognizer()
+        self.microphone = sr.Microphone()
+
+    def listen_and_transcribe(self):
+        with self.microphone as source:
+            self.recognizer.adjust_for_ambient_noise(source)
+            audio = self.recognizer.listen(source)
+
+        try:
+            text = self.recognizer.recognize_google(audio)
+            return text
+        except sr.UnknownValueError:
+            return "Could not understand audio"
+        except sr.RequestError as e:
+            return f"Could not request results; {e}"
+```
+
+### 2. Natural Language Understanding (NLU)
+
+The NLU component parses the text to extract meaning:
+
+```python
+import spacy
+from typing import NamedTuple
+
+class CommandIntent(NamedTuple):
+    action: str
+    object: str
+    location: str
+    attributes: dict
+
+class NaturalLanguageUnderstanding:
+    def __init__(self):
+        self.nlp = spacy.load("en_core_web_sm")
+
+    def parse_command(self, text: str) -> CommandIntent:
+        doc = self.nlp(text)
+
+        # Extract action (verb)
+        action = self.extract_action(doc)
+
+        # Extract object (direct object of the verb)
+        obj = self.extract_object(doc)
+
+        # Extract location (prepositional phrases)
+        location = self.extract_location(doc)
+
+        # Extract additional attributes
+        attributes = self.extract_attributes(doc)
+
+        return CommandIntent(action, obj, location, attributes)
+
+    def extract_action(self, doc):
+        # Find the main verb
+        for token in doc:
+            if token.pos_ == "VERB" and token.dep_ == "ROOT":
+                return token.lemma_
+        return None
+
+    def extract_object(self, doc):
+        # Find direct object
+        for token in doc:
+            if token.dep_ == "dobj":
+                return token.text
+        return None
+
+    def extract_location(self, doc):
+        # Find prepositional phrases indicating location
+        for token in doc:
+            if token.pos_ == "ADP":  # preposition
+                # Get the object of the preposition
+                for child in token.children:
+                    return child.text
+        return None
+
+    def extract_attributes(self, doc):
+        attributes = {}
+        for token in doc:
+            if token.pos_ == "ADJ":  # adjective
+                attributes["adjective"] = token.text
+            elif token.pos_ == "NUM":  # number
+                attributes["number"] = token.text
+        return attributes
+```
+
+### 3. Semantic Grounding
+
+Grounding connects language to the robot's understanding of the world:
+
+```python
+class SemanticGrounding:
+    def __init__(self, robot_perception):
+        self.perception = robot_perception
+        self.object_database = {}  # Maps object names to perception data
+
+    def ground_command(self, command_intent: CommandIntent):
+        grounded_command = {
+            'action': command_intent.action,
+            'target_object': None,
+            'target_location': None,
+            'world_state': self.perception.get_current_state()
+        }
+
+        # Ground the object in the current scene
+        if command_intent.object:
+            detected_objects = self.perception.get_detected_objects()
+            target_obj = self.find_object_by_name(
+                command_intent.object,
+                detected_objects
+            )
+            grounded_command['target_object'] = target_obj
+
+        # Ground the location in the current scene
+        if command_intent.location:
+            locations = self.perception.get_known_locations()
+            target_loc = self.find_location_by_name(
+                command_intent.location,
+                locations
+            )
+            grounded_command['target_location'] = target_loc
+
+        return grounded_command
+
+    def find_object_by_name(self, name, detected_objects):
+        # Find the closest match for the object name
+        for obj in detected_objects:
+            if name.lower() in obj.name.lower() or name.lower() in obj.category.lower():
+                return obj
+        return None
+
+    def find_location_by_name(self, name, locations):
+        # Find the closest match for the location name
+        for loc in locations:
+            if name.lower() in loc.name.lower():
+                return loc
+        return None
+```
+
+## Language Models for Robotics
+
+### Pre-trained Language Models
+
+Using pre-trained models like BERT or GPT for robotic tasks:
+
+```python
+from transformers import AutoTokenizer, AutoModel
+import torch.nn.functional as F
+
+class PretrainedLanguageModel:
+    def __init__(self, model_name="bert-base-uncased"):
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.model = AutoModel.from_pretrained(model_name)
+
+    def encode_command(self, command: str):
+        # Tokenize the command
+        inputs = self.tokenizer(
+            command,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=512
+        )
+
+        # Get embeddings
+        with torch.no_grad():
+            outputs = self.model(**inputs)
+            # Use [CLS] token embedding as sentence representation
+            sentence_embedding = outputs.last_hidden_state[:, 0, :]
+
+        return sentence_embedding
+
+    def similarity_search(self, query_embedding, candidate_embeddings):
+        # Calculate cosine similarity
+        similarities = F.cosine_similarity(query_embedding, candidate_embeddings, dim=1)
+        return similarities
+```
+
+### Fine-tuning for Robotics
+
+Adapting language models for robotic tasks:
+
+```python
+from transformers import AutoTokenizer, AutoModelForCausalLM, Trainer, TrainingArguments
+import torch
+
+class RobotLanguageModel:
+    def __init__(self, base_model="gpt2"):
+        self.tokenizer = AutoTokenizer.from_pretrained(base_model)
+        self.model = AutoModelForCausalLM.from_pretrained(base_model)
+
+        # Add special tokens for robotics
+        special_tokens = {
+            "additional_special_tokens": ["<robot_action>", "<object>", "<location>"]
+        }
+        self.tokenizer.add_special_tokens(special_tokens)
+        self.model.resize_token_embeddings(len(self.tokenizer))
+
+    def prepare_training_data(self, robot_commands):
+        # Format robot commands for training
+        formatted_data = []
+        for command in robot_commands:
+            text = f"Human: {command['input']}\nRobot: {command['output']}"
+            encoded = self.tokenizer(
+                text,
+                truncation=True,
+                padding="max_length",
+                max_length=512
+            )
+            formatted_data.append(encoded)
+        return formatted_data
+
+    def fine_tune(self, training_data, output_dir="./robot_lm_finetuned"):
+        training_args = TrainingArguments(
+            output_dir=output_dir,
+            num_train_epochs=3,
+            per_device_train_batch_size=4,
+            save_steps=1000,
+            logging_steps=100,
+            learning_rate=5e-5,
+        )
+
+        trainer = Trainer(
+            model=self.model,
+            args=training_args,
+            train_dataset=training_data,
+        )
+
+        trainer.train()
+        self.model.save_pretrained(output_dir)
+        self.tokenizer.save_pretrained(output_dir)
+```
+
+## Language-Guided Action Planning
+
+### Symbolic Planning with Language
+
+Using language to guide symbolic planners:
+
+```python
+class LanguageGuidedPlanner:
+    def __init__(self):
+        self.action_space = {
+            "move_to": {"params": ["location"]},
+            "pick_up": {"params": ["object"]},
+            "place": {"params": ["object", "location"]},
+            "grasp": {"params": ["object"]},
+            "release": {"params": ["object"]}
+        }
+
+    def plan_from_language(self, command_intent: CommandIntent):
+        # Convert natural language command to a sequence of robot actions
+        plan = []
+
+        if command_intent.action == "move":
+            if command_intent.location:
+                plan.append({
+                    "action": "move_to",
+                    "parameters": {"location": command_intent.location}
+                })
+
+        elif command_intent.action == "pick" or command_intent.action == "grasp":
+            if command_intent.object:
+                plan.append({
+                    "action": "pick_up",
+                    "parameters": {"object": command_intent.object}
+                })
+
+        elif command_intent.action == "place" or command_intent.action == "put":
+            if command_intent.object and command_intent.location:
+                plan.extend([
+                    {
+                        "action": "move_to",
+                        "parameters": {"location": command_intent.location}
+                    },
+                    {
+                        "action": "place",
+                        "parameters": {"object": command_intent.object, "location": command_intent.location}
+                    }
+                ])
+
+        return plan
+
+    def execute_plan(self, plan, robot_interface):
+        for step in plan:
+            action = step["action"]
+            params = step["parameters"]
+
+            if action == "move_to":
+                robot_interface.move_to_location(params["location"])
+            elif action == "pick_up":
+                robot_interface.pick_up_object(params["object"])
+            elif action == "place":
+                robot_interface.place_object(params["object"], params["location"])
+            elif action == "grasp":
+                robot_interface.grasp_object(params["object"])
+            elif action == "release":
+                robot_interface.release_object(params["object"])
+```
+
+## Context-Aware Interaction
+
+### Maintaining Dialogue Context
+
+```python
+class ContextManager:
+    def __init__(self):
+        self.conversation_history = []
+        self.current_context = {}
+        self.referenced_objects = {}  # Track objects mentioned in conversation
+
+    def update_context(self, command, robot_state):
+        # Update context based on command and robot state
+        self.conversation_history.append({
+            "command": command,
+            "timestamp": self.get_current_time(),
+            "robot_state": robot_state.copy()
+        })
+
+        # Update referenced objects
+        if "object" in command:
+            obj_id = self.get_object_id(command["object"])
+            self.referenced_objects[obj_id] = {
+                "name": command["object"],
+                "last_seen": self.get_current_time(),
+                "location": robot_state.get("object_location", "unknown")
+            }
+
+    def resolve_references(self, command_intent):
+        # Resolve pronouns and references in the command
+        resolved_intent = command_intent
+
+        # Replace pronouns with actual objects
+        if resolved_intent.object == "it" or resolved_intent.object == "that":
+            most_recent_obj = self.get_most_recent_object()
+            if most_recent_obj:
+                resolved_intent = resolved_intent._replace(object=most_recent_obj)
+
+        return resolved_intent
+
+    def get_most_recent_object(self):
+        # Get the most recently referenced object
+        if self.referenced_objects:
+            latest_time = max(obj["last_seen"] for obj in self.referenced_objects.values())
+            for obj_id, obj_data in self.referenced_objects.items():
+                if obj_data["last_seen"] == latest_time:
+                    return obj_data["name"]
+        return None
+```
+
+## Safety and Validation
+
+### Command Validation
+
+```python
+class CommandValidator:
+    def __init__(self, robot_capabilities, environment_constraints):
+        self.capabilities = robot_capabilities
+        self.constraints = environment_constraints
+
+    def validate_command(self, command_intent: CommandIntent):
+        validation_result = {
+            "valid": True,
+            "errors": [],
+            "warnings": []
+        }
+
+        # Check if robot can perform the action
+        if command_intent.action not in self.capabilities["actions"]:
+            validation_result["valid"] = False
+            validation_result["errors"].append(
+                f"Robot cannot perform action: {command_intent.action}"
+            )
+
+        # Check if target object exists and is accessible
+        if command_intent.object and not self.is_object_accessible(command_intent.object):
+            validation_result["valid"] = False
+            validation_result["errors"].append(
+                f"Object '{command_intent.object}' is not accessible"
+            )
+
+        # Check if target location is safe and reachable
+        if command_intent.location and not self.is_location_safe(command_intent.location):
+            validation_result["warnings"].append(
+                f"Location '{command_intent.location}' may be unsafe"
+            )
+
+        return validation_result
+
+    def is_object_accessible(self, object_name):
+        # Check if object is within robot's reach and not obstructed
+        # Implementation depends on robot kinematics and environment
+        return True  # Simplified for example
+
+    def is_location_safe(self, location_name):
+        # Check if location is collision-free and within operational bounds
+        # Implementation depends on environment mapping
+        return True  # Simplified for example
+```
+
+## ROS 2 Integration
+
+### Natural Language Node
+
+```python
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import String
+from geometry_msgs.msg import Twist
+from sensor_msgs.msg import Image
+
+class NaturalLanguageNode(Node):
+    def __init__(self):
+        super().__init__('natural_language_node')
+
+        # Initialize NLU components
+        self.nlu = NaturalLanguageUnderstanding()
+        self.grounding = SemanticGrounding(self)
+        self.planner = LanguageGuidedPlanner()
+        self.validator = CommandValidator(self.get_robot_capabilities(), self.get_environment_constraints())
+
+        # Publishers and subscribers
+        self.command_sub = self.create_subscription(
+            String, '/natural_language_command', self.command_callback, 10
+        )
+        self.response_pub = self.create_publisher(String, '/natural_language_response', 10)
+
+        # Store robot state
+        self.robot_state = {}
+        self.context_manager = ContextManager()
+
+    def command_callback(self, msg):
+        try:
+            # Parse the natural language command
+            command_intent = self.nlu.parse_command(msg.data)
+
+            # Ground the command in the current world state
+            grounded_command = self.grounding.ground_command(command_intent)
+
+            # Validate the command
+            validation_result = self.validator.validate_command(command_intent)
+            if not validation_result["valid"]:
+                error_msg = String()
+                error_msg.data = f"Command validation failed: {'; '.join(validation_result['errors'])}"
+                self.response_pub.publish(error_msg)
+                return
+
+            # Plan actions based on the command
+            plan = self.planner.plan_from_language(command_intent)
+
+            # Execute the plan
+            self.planner.execute_plan(plan, self.get_robot_interface())
+
+            # Update context
+            self.context_manager.update_context(command_intent, self.robot_state)
+
+            # Send success response
+            response_msg = String()
+            response_msg.data = f"Executed command: {msg.data}"
+            self.response_pub.publish(response_msg)
+
+        except Exception as e:
+            error_msg = String()
+            error_msg.data = f"Error processing command: {str(e)}"
+            self.response_pub.publish(error_msg)
+
+    def get_robot_capabilities(self):
+        # Return robot's action capabilities
+        return {
+            "actions": ["move_to", "pick_up", "place", "grasp", "release"],
+            "workspace": self.get_workspace_bounds()
+        }
+
+    def get_environment_constraints(self):
+        # Return environment constraints
+        return {
+            "forbidden_zones": [],
+            "safety_radius": 0.5
+        }
+
+    def get_robot_interface(self):
+        # Return interface to robot's action execution system
+        return RobotInterface()
+```
+
+## Evaluation and Metrics
+
+### Language Understanding Accuracy
+
+```python
+def evaluate_language_understanding(nlu_system, test_data):
+    correct_actions = 0
+    correct_objects = 0
+    total_commands = len(test_data)
+
+    for command, expected_intent in test_data:
+        predicted_intent = nlu_system.parse_command(command)
+
+        if predicted_intent.action == expected_intent.action:
+            correct_actions += 1
+        if predicted_intent.object == expected_intent.object:
+            correct_objects += 1
+
+    action_accuracy = correct_actions / total_commands
+    object_accuracy = correct_objects / total_commands
+
+    return {
+        "action_accuracy": action_accuracy,
+        "object_accuracy": object_accuracy,
+        "overall_accuracy": (correct_actions + correct_objects) / (2 * total_commands)
+    }
+```
+
+## Best Practices
+
+1. **Error Handling**: Always provide clear feedback when commands are misunderstood
+2. **Context Awareness**: Maintain conversation history for reference resolution
+3. **Safety First**: Validate all commands against robot and environment constraints
+4. **Multi-modal Feedback**: Combine visual, auditory, and haptic feedback
+5. **Adaptation**: Learn from corrections and feedback to improve understanding
+
+## References
+
+All natural language interaction techniques in this chapter are based on research in computational linguistics, robotics, and human-robot interaction.

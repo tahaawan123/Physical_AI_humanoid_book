@@ -1,0 +1,1268 @@
+# Vision-Language-Action Systems for Humanoid Robotics
+
+## Learning Objectives
+
+After completing this chapter, you will be able to:
+- Understand the architecture and components of Vision-Language-Action (VLA) systems
+- Design and implement multi-modal neural networks for embodied AI
+- Integrate VLA systems with humanoid robot control frameworks
+- Apply foundation models for zero-shot and few-shot robotic tasks
+- Evaluate VLA system performance in real-world humanoid applications
+- Address safety and robustness challenges in VLA deployment
+
+## Introduction to VLA Systems
+
+Vision-Language-Action (VLA) systems represent a paradigm shift in robotics, where perception, cognition, and action are integrated into unified foundation models rather than treated as separate modules. This integration enables more natural human-robot interaction and complex task execution for humanoid robots operating in unstructured environments.
+
+![VLA System Architecture](pathname:///docs/assets/diagrams/vla-architecture.png)
+
+### Key Advantages for Humanoid Robotics
+
+- **Multimodal Understanding**: Process visual, linguistic, and proprioceptive information simultaneously
+- **Zero-Shot Generalization**: Perform tasks not explicitly trained on using natural language commands
+- **Embodied Reasoning**: Ground language understanding in physical reality
+- **Continuous Learning**: Adapt to new environments and tasks through interaction
+
+## The Evolution of Robotic AI
+
+Traditional robotics systems followed a modular approach:
+- Perception module: Process sensor data
+- Planning module: Generate action plans
+- Control module: Execute actions
+
+VLA systems break down these barriers, enabling end-to-end learning and reasoning across modalities.
+
+### Traditional vs VLA Architecture
+
+```
+Traditional Architecture:     VLA Architecture:
+[Perception] -> [Planning] -> [Control]    [VLA Model]
+     |            |            |              |
+  Vision &    High-level    Low-level    Multi-modal
+  Language    Planning      Control      Reasoning
+```
+
+## Core Components of VLA Systems
+
+### 1. Multi-Modal Encoder with Vision Transformers
+
+The multi-modal encoder processes inputs from different modalities using state-of-the-art architectures:
+
+```python
+import torch
+import torch.nn as nn
+from transformers import CLIPVisionModel, CLIPTextModel
+import torchvision.transforms as transforms
+
+class MultiModalEncoder(nn.Module):
+    def __init__(self, vision_model_name="openai/clip-vit-base-patch32",
+                 text_model_name="openai/clip-vit-base-patch32",
+                 hidden_dim=512, fusion_dim=1024):
+        super(MultiModalEncoder, self).__init__()
+
+        # Load pre-trained vision encoder (CLIP Vision Transformer)
+        self.vision_encoder = CLIPVisionModel.from_pretrained(vision_model_name)
+        self.vision_projection = nn.Linear(self.vision_encoder.config.hidden_size, hidden_dim)
+
+        # Load pre-trained text encoder (CLIP Text Transformer)
+        self.text_encoder = CLIPTextModel.from_pretrained(text_model_name)
+        self.text_projection = nn.Linear(self.text_encoder.config.hidden_size, hidden_dim)
+
+        # Proprioceptive encoder for robot state
+        self.proprio_encoder = nn.Sequential(
+            nn.Linear(14, 256),  # Example: 7 joint positions + 7 velocities
+            nn.ReLU(),
+            nn.Linear(256, hidden_dim),
+            nn.ReLU()
+        )
+
+        # Advanced fusion using cross-attention
+        self.fusion_transformer = nn.TransformerEncoder(
+            nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=8, dim_feedforward=2048),
+            num_layers=6
+        )
+
+        # Learnable query for multimodal fusion
+        self.fusion_query = nn.Parameter(torch.randn(1, 1, hidden_dim))
+
+        # Action token for predicting action sequences
+        self.action_token = nn.Parameter(torch.randn(1, 1, hidden_dim))
+
+    def forward(self, vision_input, text_input_ids, text_attention_mask, proprio_input):
+        batch_size = vision_input.size(0)
+
+        # Process visual input through Vision Transformer
+        vision_outputs = self.vision_encoder(pixel_values=vision_input)
+        vision_features = vision_outputs.pooler_output  # [batch_size, vision_hidden_size]
+        vision_features = self.vision_projection(vision_features)  # [batch_size, hidden_dim]
+
+        # Process text input through Text Transformer
+        text_outputs = self.text_encoder(
+            input_ids=text_input_ids,
+            attention_mask=text_attention_mask
+        )
+        text_features = text_outputs.pooler_output  # [batch_size, text_hidden_size]
+        text_features = self.text_projection(text_features)  # [batch_size, hidden_dim]
+
+        # Process proprioceptive input
+        proprio_features = self.proprio_encoder(proprio_input)  # [batch_size, hidden_dim]
+
+        # Combine all modalities
+        # Stack: [vision, text, proprio] -> [batch_size, 3, hidden_dim]
+        combined_features = torch.stack([vision_features, text_features, proprio_features], dim=1)
+
+        # Add fusion query and action token
+        fusion_query = self.fusion_query.expand(batch_size, -1, -1)  # [batch_size, 1, hidden_dim]
+        action_token = self.action_token.expand(batch_size, -1, -1)  # [batch_size, 1, hidden_dim]
+
+        all_features = torch.cat([fusion_query, combined_features, action_token], dim=1)
+
+        # Apply fusion transformer
+        fused_features = self.fusion_transformer(all_features.transpose(0, 1)).transpose(0, 1)
+
+        # Extract fusion query output and action token output
+        fusion_output = fused_features[:, 0, :]  # [batch_size, hidden_dim]
+        action_features = fused_features[:, -1, :]  # [batch_size, hidden_dim]
+
+        return fusion_output, action_features
+
+# Example usage with humanoid robot data
+class HumanoidVLAProcessor:
+    def __init__(self):
+        self.vision_transform = transforms.Compose([
+            transforms.Resize((224, 224)),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406],
+                               std=[0.229, 0.224, 0.225])
+        ])
+
+    def process_robot_state(self, joint_positions, joint_velocities):
+        """Process humanoid robot state into proprioceptive features"""
+        state_tensor = torch.cat([joint_positions, joint_velocities], dim=-1)
+        return state_tensor
+```
+
+### 2. Advanced Cross-Modal Attention with Memory
+
+Cross-modal attention mechanisms with memory for temporal reasoning:
+
+```python
+class MemoryAugmentedCrossAttention(nn.Module):
+    def __init__(self, hidden_dim=512, num_heads=8, memory_size=100):
+        super(MemoryAugmentedCrossAttention, self).__init__()
+        self.hidden_dim = hidden_dim
+        self.num_heads = num_heads
+        self.head_dim = hidden_dim // num_heads
+        self.memory_size = memory_size
+
+        # Projections for multi-head attention
+        self.q_proj = nn.Linear(hidden_dim, hidden_dim)
+        self.k_proj = nn.Linear(hidden_dim, hidden_dim)
+        self.v_proj = nn.Linear(hidden_dim, hidden_dim)
+        self.out_proj = nn.Linear(hidden_dim, hidden_dim)
+
+        # Memory components
+        self.memory_keys = nn.Parameter(torch.randn(memory_size, hidden_dim))
+        self.memory_values = nn.Parameter(torch.randn(memory_size, hidden_dim))
+
+        # Memory update gate
+        self.update_gate = nn.Sequential(
+            nn.Linear(hidden_dim * 2, hidden_dim),
+            nn.Sigmoid()
+        )
+
+        # Temporal embedding
+        self.temporal_embed = nn.Embedding(1000, hidden_dim)  # Support up to 1000 timesteps
+
+    def forward(self, query, key, value, timestep=0, memory_update=None):
+        batch_size, seq_len, _ = query.shape
+
+        # Add temporal embedding to query
+        temporal_embedding = self.temporal_embed(torch.tensor([timestep]).to(query.device))
+        query = query + temporal_embedding.unsqueeze(0).unsqueeze(0)
+
+        # Standard multi-head attention
+        Q = self.q_proj(query).view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        K = self.k_proj(key).view(batch_size, -1, self.num_heads, self.head_dim).transpose(1, 2)
+        V = self.v_proj(value).view(batch_size, -1, self.num_heads, self.head_dim).transpose(1, 2)
+
+        # Compute attention scores
+        attention_scores = torch.matmul(Q, K.transpose(-2, -1)) / (self.head_dim ** 0.5)
+        attention_weights = torch.softmax(attention_scores, dim=-1)
+
+        # Apply attention
+        attended_values = torch.matmul(attention_weights, V)
+        attended_values = attended_values.transpose(1, 2).contiguous().view(batch_size, seq_len, self.hidden_dim)
+        output = self.out_proj(attended_values)
+
+        # Memory-augmented attention
+        memory_attention = torch.matmul(query, self.memory_keys.t()) / (self.hidden_dim ** 0.5)
+        memory_attention_weights = torch.softmax(memory_attention, dim=-1)
+        memory_read = torch.matmul(memory_attention_weights, self.memory_values)
+
+        # Combine standard attention with memory read
+        combined_output = output + memory_read
+
+        # Update memory if new information is provided
+        if memory_update is not None:
+            # Compute update weights
+            update_weights = self.update_gate(torch.cat([query.mean(dim=1), memory_update.mean(dim=1)], dim=-1))
+
+            # Update memory keys and values
+            self._update_memory(memory_update, update_weights)
+
+        return combined_output, attention_weights, memory_attention_weights
+
+    def _update_memory(self, new_memory, update_weights):
+        """Update memory with new information"""
+        # This is a simplified memory update - in practice, you'd implement
+        # more sophisticated memory management
+        pass
+
+class HierarchicalCrossModalProcessor(nn.Module):
+    def __init__(self, hidden_dim=512):
+        super(HierarchicalCrossModalProcessor, self).__init__()
+
+        # Low-level vision-language attention
+        self.low_level_att = MemoryAugmentedCrossAttention(hidden_dim)
+
+        # Mid-level action-grounding attention
+        self.mid_level_att = MemoryAugmentedCrossAttention(hidden_dim)
+
+        # High-level task planning attention
+        self.high_level_att = MemoryAugmentedCrossAttention(hidden_dim)
+
+        # Hierarchical fusion
+        self.hierarchical_fusion = nn.Sequential(
+            nn.Linear(hidden_dim * 3, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim)
+        )
+
+    def forward(self, vision_features, text_features, action_features, timestep=0):
+        # Low-level: Vision-Language grounding
+        vl_attended, vl_weights, vl_mem_weights = self.low_level_att(
+            vision_features, text_features, text_features, timestep
+        )
+
+        # Mid-level: Action grounding
+        action_attended, action_weights, action_mem_weights = self.mid_level_att(
+            action_features, vl_attended, vl_attended, timestep
+        )
+
+        # High-level: Task planning
+        task_attended, task_weights, task_mem_weights = self.high_level_att(
+            action_attended, text_features, vision_features, timestep
+        )
+
+        # Hierarchical fusion
+        combined_features = torch.cat([vl_attended, action_attended, task_attended], dim=-1)
+        fused_features = self.hierarchical_fusion(combined_features)
+
+        return fused_features, {
+            'vl_weights': vl_weights,
+            'action_weights': action_weights,
+            'task_weights': task_weights,
+            'vl_mem_weights': vl_mem_weights,
+            'action_mem_weights': action_mem_weights,
+            'task_mem_weights': task_mem_weights
+        }
+```
+
+### 3. Advanced Action Generation with Diffusion Models
+
+State-of-the-art action generation using diffusion models for humanoid robots:
+
+```python
+class DiffusionActionGenerator(nn.Module):
+    def __init__(self, hidden_dim=512, action_dim=14, num_timesteps=100):
+        super(DiffusionActionGenerator, self).__init__()
+
+        self.action_dim = action_dim
+        self.num_timesteps = num_timesteps
+
+        # Time embedding
+        self.time_mlp = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.SiLU(),
+            nn.Linear(hidden_dim, hidden_dim)
+        )
+
+        # Condition embedding from VLA context
+        self.cond_mlp = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.SiLU(),
+            nn.Linear(hidden_dim, hidden_dim)
+        )
+
+        # Diffusion U-Net for action generation
+        self.unet = ActionDiffusionUNet(
+            input_dim=action_dim,
+            context_dim=hidden_dim,
+            hidden_dims=[256, 512, 512, 256]
+        )
+
+        # Variance schedule for diffusion
+        self.register_buffer('sqrt_alphas_cumprod', torch.sqrt(torch.linspace(0.1, 0.999, num_timesteps)))
+        self.register_buffer('sqrt_one_minus_alphas_cumprod', torch.sqrt(1 - torch.linspace(0.1, 0.999, num_timesteps)))
+
+    def forward(self, context, noise=None, num_steps=None):
+        """
+        Generate actions using diffusion process
+        context: [batch_size, hidden_dim] - VLA context embedding
+        """
+        batch_size = context.size(0)
+        device = context.device
+
+        if noise is None:
+            noise = torch.randn(batch_size, self.action_dim, device=device)
+
+        if num_steps is None:
+            num_steps = self.num_timesteps
+
+        # Condition on VLA context
+        cond_embedding = self.cond_mlp(context)  # [batch_size, hidden_dim]
+
+        # Reverse diffusion process
+        x_t = noise
+        for t in reversed(range(num_steps)):
+            # Time embedding
+            t_tensor = torch.full((batch_size,), t, device=device, dtype=torch.long)
+            time_embedding = self.time_mlp(pos_encoding(t_tensor, context.size(-1)))
+
+            # Denoise step
+            noise_pred = self.unet(x_t, t_tensor, cond_embedding, time_embedding)
+
+            # Apply reverse diffusion step
+            x_t = self._reverse_diffusion_step(x_t, noise_pred, t, device)
+
+        return x_t
+
+    def _reverse_diffusion_step(self, x_t, noise_pred, t, device):
+        """Apply one step of reverse diffusion"""
+        # Simplified reverse diffusion step
+        # In practice, this would use the full DDPM/DDIM algorithm
+        alpha_t = self.sqrt_alphas_cumprod[t]
+        sigma_t = self.sqrt_one_minus_alphas_cumprod[t]
+
+        # Predict x_0 from x_t and noise
+        x_0_pred = (x_t - sigma_t * noise_pred) / alpha_t
+
+        # Return denoised sample
+        return x_0_pred
+
+class ActionDiffusionUNet(nn.Module):
+    def __init__(self, input_dim, context_dim, hidden_dims):
+        super(ActionDiffusionUNet, self).__init__()
+
+        # Initial projection
+        self.input_proj = nn.Linear(input_dim, hidden_dims[0])
+
+        # Encoder
+        self.encoder = nn.ModuleList()
+        prev_dim = hidden_dims[0]
+        for dim in hidden_dims:
+            self.encoder.append(nn.Sequential(
+                nn.Linear(prev_dim, dim),
+                nn.GroupNorm(8, dim) if dim % 8 == 0 else nn.Identity(),
+                nn.SiLU(),
+                nn.Linear(dim, dim),
+                nn.GroupNorm(8, dim) if dim % 8 == 0 else nn.Identity(),
+                nn.SiLU()
+            ))
+            prev_dim = dim
+
+        # Bottleneck
+        self.bottleneck = nn.Sequential(
+            nn.Linear(prev_dim, prev_dim),
+            nn.GroupNorm(8, prev_dim) if prev_dim % 8 == 0 else nn.Identity(),
+            nn.SiLU(),
+            nn.Linear(prev_dim, prev_dim),
+            nn.GroupNorm(8, prev_dim) if prev_dim % 8 == 0 else nn.Identity(),
+            nn.SiLU()
+        )
+
+        # Decoder
+        self.decoder = nn.ModuleList()
+        for dim in reversed(hidden_dims):
+            self.decoder.append(nn.Sequential(
+                nn.Linear(prev_dim + dim, dim),  # Skip connection
+                nn.GroupNorm(8, dim) if dim % 8 == 0 else nn.Identity(),
+                nn.SiLU(),
+                nn.Linear(dim, dim),
+                nn.GroupNorm(8, dim) if dim % 8 == 0 else nn.Identity(),
+                nn.SiLU()
+            ))
+            prev_dim = dim
+
+        # Context projection
+        self.context_proj = nn.Linear(context_dim, prev_dim)
+
+        # Output projection
+        self.output_proj = nn.Linear(prev_dim, input_dim)
+
+    def forward(self, x, timesteps, context, time_embedding):
+        # Project input
+        h = self.input_proj(x)
+
+        # Encoder with skip connections
+        skip_connections = []
+        for layer in self.encoder:
+            h = layer(h)
+            skip_connections.append(h)
+
+        # Bottleneck with context conditioning
+        h = self.bottleneck(h)
+
+        # Add context conditioning
+        context_cond = self.context_proj(context)
+        h = h + context_cond
+
+        # Decoder with skip connections
+        for layer, skip in zip(self.decoder, reversed(skip_connections)):
+            h = torch.cat([h, skip], dim=-1)  # Skip connection
+            h = layer(h)
+
+        # Output projection
+        output = self.output_proj(h)
+        return output
+
+def pos_encoding(timesteps, dim):
+    """Positional encoding for timesteps"""
+    inv_freq = 1.0 / (10000 ** (torch.arange(0, dim, 2).float() / dim))
+    pos_enc_a = torch.sin(timesteps.unsqueeze(1) * inv_freq.unsqueeze(0))
+    pos_enc_b = torch.cos(timesteps.unsqueeze(1) * inv_freq.unsqueeze(0))
+    pos_enc = torch.cat([pos_enc_a, pos_enc_b], dim=-1)
+    return pos_enc
+```
+
+## Complete VLA System Architecture
+
+A complete VLA system with advanced components for humanoid robotics:
+
+```python
+class HumanoidVLASystem(nn.Module):
+    def __init__(self, vision_dim=768, language_dim=512, proprio_dim=14,
+                 hidden_dim=512, action_dim=14, num_diffusion_steps=50):
+        super(HumanoidVLASystem, self).__init__()
+
+        # Multi-modal encoder with pre-trained components
+        self.encoder = MultiModalEncoder(
+            hidden_dim=hidden_dim,
+            fusion_dim=hidden_dim * 2
+        )
+
+        # Hierarchical cross-modal processor
+        self.cross_modal_processor = HierarchicalCrossModalProcessor(hidden_dim)
+
+        # Diffusion-based action generator
+        self.action_generator = DiffusionActionGenerator(
+            hidden_dim=hidden_dim,
+            action_dim=action_dim,
+            num_timesteps=num_diffusion_steps
+        )
+
+        # Task planning module
+        self.task_planner = TaskPlanningModule(hidden_dim)
+
+        # Safety checker
+        self.safety_checker = SafetyChecker(hidden_dim)
+
+        # Memory system for temporal reasoning
+        self.memory_system = EpisodicMemory(hidden_dim)
+
+        # Action post-processor for humanoid-specific constraints
+        self.action_postprocessor = HumanoidActionPostprocessor(action_dim)
+
+    def forward(self, vision_input, text_input_ids, text_attention_mask,
+                proprio_input, task_description=None, timestep=0):
+        """
+        Forward pass of the VLA system
+        """
+        batch_size = vision_input.size(0)
+
+        # Encode multi-modal inputs
+        fusion_output, action_features = self.encoder(
+            vision_input, text_input_ids, text_attention_mask, proprio_input
+        )
+
+        # Process through hierarchical cross-attention
+        processed_features, attention_weights = self.cross_modal_processor(
+            action_features.unsqueeze(1),  # Vision features
+            action_features.unsqueeze(1),  # Text features (already processed)
+            action_features.unsqueeze(1),  # Action features
+            timestep
+        )
+
+        # Generate actions using diffusion model
+        raw_actions = self.action_generator(processed_features.squeeze(1))
+
+        # Apply safety checks
+        safe_actions = self.safety_checker(raw_actions, vision_input, proprio_input)
+
+        # Post-process for humanoid constraints
+        final_actions = self.action_postprocessor(safe_actions, proprio_input)
+
+        return {
+            'actions': final_actions,
+            'attention_weights': attention_weights,
+            'safety_scores': self.safety_checker.get_safety_scores(),
+            'task_plan': self.task_planner(fusion_output, task_description) if task_description else None
+        }
+
+    def update_memory(self, observation, action, reward, done):
+        """Update episodic memory with experience"""
+        self.memory_system.update(observation, action, reward, done)
+
+class TaskPlanningModule(nn.Module):
+    def __init__(self, hidden_dim=512):
+        super(TaskPlanningModule, self).__init__()
+
+        self.planning_head = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, 64),  # Plan sequence length
+            nn.Softmax(dim=-1)
+        )
+
+        self.subtask_predictor = nn.Linear(hidden_dim, 20)  # 20 possible subtasks
+
+    def forward(self, context, task_description=None):
+        """Generate task plan from context"""
+        plan_weights = self.planning_head(context)
+        subtasks = self.subtask_predictor(context)
+
+        return {
+            'plan_weights': plan_weights,
+            'subtasks': torch.softmax(subtasks, dim=-1),
+            'task_description': task_description
+        }
+
+class SafetyChecker(nn.Module):
+    def __init__(self, hidden_dim=512):
+        super(SafetyChecker, self).__init__()
+
+        self.safety_network = nn.Sequential(
+            nn.Linear(hidden_dim + 14 + 3, 256),  # context + action + proprio
+            nn.ReLU(),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Linear(128, 1),
+            nn.Sigmoid()
+        )
+
+        self.safety_threshold = 0.8
+
+    def forward(self, actions, vision_features, proprio_features):
+        """Check if actions are safe"""
+        # Flatten features for safety network
+        batch_size = actions.size(0)
+
+        # Average vision features across spatial dimensions if needed
+        if len(vision_features.shape) > 2:
+            avg_vision = torch.mean(vision_features, dim=1)
+        else:
+            avg_vision = vision_features
+
+        # Concatenate features
+        safety_input = torch.cat([avg_vision, actions, proprio_features], dim=-1)
+
+        # Get safety scores
+        safety_scores = self.safety_network(safety_input)
+
+        # Clamp actions based on safety
+        safe_actions = torch.where(
+            safety_scores > self.safety_threshold,
+            actions,
+            torch.zeros_like(actions)  # Zero out unsafe actions
+        )
+
+        return safe_actions
+
+    def get_safety_scores(self):
+        """Return the last computed safety scores"""
+        # This would be updated during forward pass
+        return torch.tensor([0.9])  # Placeholder
+
+class EpisodicMemory(nn.Module):
+    def __init__(self, hidden_dim=512, memory_size=1000):
+        super(EpisodicMemory, self).__init__()
+
+        self.memory_size = memory_size
+        self.hidden_dim = hidden_dim
+
+        # Memory storage
+        self.observations = torch.zeros(memory_size, hidden_dim)
+        self.actions = torch.zeros(memory_size, 14)  # Example action dim
+        self.rewards = torch.zeros(memory_size)
+        self.done_flags = torch.zeros(memory_size, dtype=torch.bool)
+
+        self.current_idx = 0
+        self.full = False
+
+    def update(self, observation, action, reward, done):
+        """Update memory with new experience"""
+        self.observations[self.current_idx] = observation
+        self.actions[self.current_idx] = action
+        self.rewards[self.current_idx] = reward
+        self.done_flags[self.current_idx] = done
+
+        self.current_idx = (self.current_idx + 1) % self.memory_size
+        if self.current_idx == 0:
+            self.full = True
+
+class HumanoidActionPostprocessor(nn.Module):
+    def __init__(self, action_dim=14):
+        super(HumanoidActionPostprocessor, self).__init__()
+
+        # Joint limits for humanoid robot (example values)
+        self.register_buffer('joint_lower_limits', torch.tensor([-1.5, -1.0, -2.0, -2.0, -2.0, -1.0, -1.0] * 2))  # 14 joints
+        self.register_buffer('joint_upper_limits', torch.tensor([1.5, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0] * 2))  # 14 joints
+
+        # Velocity limits
+        self.register_buffer('velocity_limits', torch.tensor([2.0] * action_dim))
+
+    def forward(self, raw_actions, current_state):
+        """Post-process actions for humanoid constraints"""
+        # Apply joint limits
+        limited_actions = torch.clamp(
+            raw_actions,
+            self.joint_lower_limits,
+            self.joint_upper_limits
+        )
+
+        # Ensure smooth transitions (optional: add velocity constraints)
+        # This is a simplified version - in practice, you'd implement more sophisticated constraints
+
+        return limited_actions
+```
+
+## Training VLA Systems for Humanoid Robotics
+
+### Foundation Model Pre-training and Fine-tuning
+
+```python
+import torch.optim as optim
+from torch.utils.data import DataLoader
+from transformers import get_linear_schedule_with_warmup
+
+class VLAHumanoidTrainer:
+    def __init__(self, model, train_dataset, val_dataset, device):
+        self.model = model.to(device)
+        self.train_dataset = train_dataset
+        self.val_dataset = val_dataset
+        self.device = device
+
+        # Optimizer with different learning rates for different components
+        self.optimizer = torch.optim.AdamW([
+            {'params': model.encoder.parameters(), 'lr': 1e-5},
+            {'params': model.cross_modal_processor.parameters(), 'lr': 1e-4},
+            {'params': model.action_generator.parameters(), 'lr': 1e-4},
+            {'params': model.task_planner.parameters(), 'lr': 1e-4},
+        ], weight_decay=0.01)
+
+        # Learning rate scheduler
+        self.scheduler = get_linear_schedule_with_warmup(
+            self.optimizer,
+            num_warmup_steps=1000,
+            num_training_steps=50000  # Adjust based on your dataset size
+        )
+
+        # Loss functions
+        self.action_loss_fn = nn.MSELoss()
+        self.safety_loss_fn = nn.BCEWithLogitsLoss()
+
+    def train_epoch(self, dataloader):
+        """Train for one epoch"""
+        self.model.train()
+        total_loss = 0
+        total_action_loss = 0
+        total_safety_loss = 0
+
+        for batch_idx, batch in enumerate(dataloader):
+            # Move batch to device
+            vision_input = batch['vision'].to(self.device)
+            text_input_ids = batch['text_input_ids'].to(self.device)
+            text_attention_mask = batch['text_attention_mask'].to(self.device)
+            proprio_input = batch['proprio'].to(self.device)
+            expert_actions = batch['expert_actions'].to(self.device)
+            safety_labels = batch['safety_labels'].to(self.device)
+
+            # Forward pass
+            outputs = self.model(
+                vision_input=vision_input,
+                text_input_ids=text_input_ids,
+                text_attention_mask=text_attention_mask,
+                proprio_input=proprio_input
+            )
+
+            # Calculate action prediction loss
+            action_loss = self.action_loss_fn(outputs['actions'], expert_actions)
+
+            # Calculate safety loss (if available)
+            safety_scores = outputs['safety_scores']
+            safety_loss = self.safety_loss_fn(safety_scores, safety_labels.float())
+
+            # Total loss
+            total_batch_loss = action_loss + 0.1 * safety_loss  # Weight safety loss
+
+            # Backward pass
+            self.optimizer.zero_grad()
+            total_batch_loss.backward()
+
+            # Gradient clipping
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
+
+            # Update parameters
+            self.optimizer.step()
+            self.scheduler.step()
+
+            total_loss += total_batch_loss.item()
+            total_action_loss += action_loss.item()
+            total_safety_loss += safety_loss.item()
+
+            # Log progress
+            if batch_idx % 100 == 0:
+                print(f"Batch {batch_idx}, Loss: {total_batch_loss.item():.4f}, "
+                      f"Action Loss: {action_loss.item():.4f}, "
+                      f"Safety Loss: {safety_loss.item():.4f}")
+
+        avg_loss = total_loss / len(dataloader)
+        avg_action_loss = total_action_loss / len(dataloader)
+        avg_safety_loss = total_safety_loss / len(dataloader)
+
+        return {
+            'total_loss': avg_loss,
+            'action_loss': avg_action_loss,
+            'safety_loss': avg_safety_loss
+        }
+
+    def validate(self, dataloader):
+        """Validate the model"""
+        self.model.eval()
+        total_loss = 0
+        total_action_loss = 0
+
+        with torch.no_grad():
+            for batch in dataloader:
+                vision_input = batch['vision'].to(self.device)
+                text_input_ids = batch['text_input_ids'].to(self.device)
+                text_attention_mask = batch['text_attention_mask'].to(self.device)
+                proprio_input = batch['proprio'].to(self.device)
+                expert_actions = batch['expert_actions'].to(self.device)
+
+                outputs = self.model(
+                    vision_input=vision_input,
+                    text_input_ids=text_input_ids,
+                    text_attention_mask=text_attention_mask,
+                    proprio_input=proprio_input
+                )
+
+                action_loss = self.action_loss_fn(outputs['actions'], expert_actions)
+                total_action_loss += action_loss.item()
+                total_loss += action_loss.item()  # Only action loss for validation
+
+        avg_loss = total_loss / len(dataloader)
+        avg_action_loss = total_action_loss / len(dataloader)
+
+        return {
+            'total_loss': avg_loss,
+            'action_loss': avg_action_loss
+        }
+
+# Data collator for VLA training
+class VLACollator:
+    def __init__(self, tokenizer, max_length=512):
+        self.tokenizer = tokenizer
+        self.max_length = max_length
+
+    def __call__(self, batch):
+        # Extract elements
+        vision_batch = torch.stack([item['vision'] for item in batch])
+        proprio_batch = torch.stack([item['proprio'] for item in batch])
+        expert_actions_batch = torch.stack([item['expert_actions'] for item in batch])
+        safety_labels_batch = torch.tensor([item['safety_label'] for item in batch])
+
+        # Tokenize text commands
+        text_commands = [item['text_command'] for item in batch]
+        text_encodings = self.tokenizer(
+            text_commands,
+            truncation=True,
+            padding=True,
+            max_length=self.max_length,
+            return_tensors='pt'
+        )
+
+        return {
+            'vision': vision_batch,
+            'text_input_ids': text_encodings['input_ids'],
+            'text_attention_mask': text_encodings['attention_mask'],
+            'proprio': proprio_batch,
+            'expert_actions': expert_actions_batch,
+            'safety_labels': safety_labels_batch
+        }
+```
+
+### Imitation Learning with Human Demonstrations
+
+```python
+class HumanoidImitationLearner:
+    def __init__(self, vla_model, device):
+        self.vla_model = vla_model
+        self.device = device
+        self.behavior_cloning_optimizer = torch.optim.Adam(
+            vla_model.parameters(), lr=1e-4
+        )
+
+    def collect_demonstration_data(self, env, num_demos=100):
+        """Collect human demonstration data"""
+        demonstrations = []
+
+        for demo_idx in range(num_demos):
+            obs = env.reset()
+            demo_trajectory = {
+                'observations': [],
+                'actions': [],
+                'language_commands': [],
+                'proprioceptive_states': []
+            }
+
+            done = False
+            step_count = 0
+
+            while not done and step_count < 100:  # Max 100 steps per demo
+                # In a real setup, you'd get human demonstration here
+                # For simulation, we'll use expert policy or teleoperation data
+                action = env.get_expert_action()  # This would be human demonstration
+
+                # Store the transition
+                demo_trajectory['observations'].append(obs['vision'])
+                demo_trajectory['actions'].append(action)
+                demo_trajectory['language_commands'].append(obs['command'])
+                demo_trajectory['proprioceptive_states'].append(obs['proprio'])
+
+                obs, reward, done, info = env.step(action)
+                step_count += 1
+
+            demonstrations.append(demo_trajectory)
+
+        return demonstrations
+
+    def behavior_cloning_train(self, demonstrations, num_epochs=10):
+        """Train using behavior cloning on demonstration data"""
+        self.vla_model.train()
+
+        for epoch in range(num_epochs):
+            total_loss = 0
+
+            for demo in demonstrations:
+                # Convert to tensors
+                vision_obs = torch.stack(demo['observations']).to(self.device)
+                actions = torch.stack(demo['actions']).to(self.device)
+                proprio_states = torch.stack(demo['proprioceptive_states']).to(self.device)
+
+                # Tokenize language commands
+                text_commands = demo['language_commands']
+                text_encodings = self.tokenize_commands(text_commands)
+
+                # Forward pass
+                outputs = self.vla_model(
+                    vision_input=vision_obs,
+                    text_input_ids=text_encodings['input_ids'].to(self.device),
+                    text_attention_mask=text_encodings['attention_mask'].to(self.device),
+                    proprio_input=proprio_states
+                )
+
+                # Calculate loss
+                action_loss = nn.MSELoss()(outputs['actions'], actions)
+
+                # Backward pass
+                self.behavior_cloning_optimizer.zero_grad()
+                action_loss.backward()
+                self.behavior_cloning_optimizer.step()
+
+                total_loss += action_loss.item()
+
+            avg_loss = total_loss / len(demonstrations)
+            print(f"Epoch {epoch}, Average Loss: {avg_loss:.4f}")
+
+    def tokenize_commands(self, commands):
+        """Tokenize language commands"""
+        # This would use your tokenizer (e.g., from transformers)
+        # For now, returning dummy encodings
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained("bert-base-uncased")
+        encodings = tokenizer(
+            commands,
+            truncation=True,
+            padding=True,
+            max_length=512,
+            return_tensors='pt'
+        )
+
+        return encodings
+```
+
+## VLA Integration with Humanoid Control Systems
+
+### ROS 2 Integration for Real-World Deployment
+
+```python
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import String
+from geometry_msgs.msg import Twist
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from builtin_interfaces.msg import Duration
+from vla_system import HumanoidVLASystem
+import cv2
+from cv_bridge import CvBridge
+import numpy as np
+from transformers import CLIPTokenizer
+
+class VLAHumanoidController(Node):
+    def __init__(self):
+        super().__init__('vla_humanoid_controller')
+
+        # Initialize VLA model
+        self.vla_model = HumanoidVLASystem()
+        self.vla_model.eval()  # Set to evaluation mode
+
+        # Initialize tokenizer
+        self.tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32")
+
+        # Initialize CV bridge
+        self.cv_bridge = CvBridge()
+
+        # Current sensor data
+        self.current_image = None
+        self.current_joint_states = None
+        self.current_command = None
+
+        # Subscribers
+        self.image_sub = self.create_subscription(
+            Image, '/camera/color/image_raw', self.image_callback, 10
+        )
+        self.joint_state_sub = self.create_subscription(
+            JointState, '/joint_states', self.joint_state_callback, 10
+        )
+        self.command_sub = self.create_subscription(
+            String, '/vla_command', self.command_callback, 10
+        )
+
+        # Publishers
+        self.joint_traj_pub = self.create_publisher(
+            JointTrajectory, '/joint_trajectory_controller/joint_trajectory', 10
+        )
+        self.status_pub = self.create_publisher(
+            String, '/vla_status', 10
+        )
+
+        # Timer for control loop
+        self.control_timer = self.create_timer(0.1, self.control_loop)  # 10Hz control
+
+        self.get_logger().info('VLA Humanoid Controller initialized')
+
+    def image_callback(self, msg):
+        """Process incoming camera image"""
+        try:
+            cv_image = self.cv_bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+            # Preprocess image for VLA model
+            processed_image = self.preprocess_image(cv_image)
+            self.current_image = processed_image
+        except Exception as e:
+            self.get_logger().error(f'Error processing image: {e}')
+
+    def joint_state_callback(self, msg):
+        """Process incoming joint states"""
+        try:
+            # Extract joint positions and velocities
+            joint_positions = torch.tensor(msg.position, dtype=torch.float32)
+            joint_velocities = torch.tensor(msg.velocity, dtype=torch.float32) if msg.velocity else torch.zeros(len(msg.position))
+
+            # Combine position and velocity
+            proprio_state = torch.cat([joint_positions, joint_velocities])
+            self.current_joint_states = proprio_state
+        except Exception as e:
+            self.get_logger().error(f'Error processing joint states: {e}')
+
+    def command_callback(self, msg):
+        """Process incoming language command"""
+        try:
+            self.current_command = msg.data
+            self.get_logger().info(f'Received command: {msg.data}')
+        except Exception as e:
+            self.get_logger().error(f'Error processing command: {e}')
+
+    def preprocess_image(self, cv_image):
+        """Preprocess image for VLA model"""
+        # Resize image to model input size (224x224 for CLIP)
+        resized = cv2.resize(cv_image, (224, 224))
+
+        # Convert BGR to RGB
+        rgb_image = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+
+        # Normalize and convert to tensor
+        normalized = rgb_image.astype(np.float32) / 255.0
+        tensor_image = torch.from_numpy(normalized).permute(2, 0, 1)  # CHW format
+
+        # Add batch dimension
+        batched_image = tensor_image.unsqueeze(0)
+
+        return batched_image
+
+    def tokenize_command(self, command):
+        """Tokenize language command"""
+        encodings = self.tokenizer(
+            command,
+            truncation=True,
+            padding='max_length',
+            max_length=77,  # CLIP default
+            return_tensors='pt'
+        )
+        return encodings
+
+    def control_loop(self):
+        """Main control loop"""
+        if (self.current_image is not None and
+            self.current_joint_states is not None and
+            self.current_command is not None):
+
+            try:
+                # Tokenize command
+                tokenized_command = self.tokenize_command(self.current_command)
+
+                # Prepare inputs for VLA model
+                vision_input = self.current_image
+                text_input_ids = tokenized_command['input_ids']
+                text_attention_mask = tokenized_command['attention_mask']
+                proprio_input = self.current_joint_states.unsqueeze(0)  # Add batch dimension
+
+                # Generate action with VLA model
+                with torch.no_grad():
+                    outputs = self.vla_model(
+                        vision_input=vision_input,
+                        text_input_ids=text_input_ids,
+                        text_attention_mask=text_attention_mask,
+                        proprio_input=proprio_input
+                    )
+
+                actions = outputs['actions']
+
+                # Convert actions to joint trajectory
+                joint_trajectory = self.actions_to_trajectory(actions.squeeze(0))
+
+                # Publish joint trajectory
+                self.joint_traj_pub.publish(joint_trajectory)
+
+                # Publish status
+                status_msg = String()
+                status_msg.data = f"Executed command: {self.current_command}"
+                self.status_pub.publish(status_msg)
+
+            except Exception as e:
+                self.get_logger().error(f'Error in control loop: {e}')
+                # Publish emergency stop if something goes wrong
+                self.emergency_stop()
+        else:
+            # Check if we have partial data and need to wait
+            missing_data = []
+            if self.current_image is None:
+                missing_data.append('image')
+            if self.current_joint_states is None:
+                missing_data.append('joint_states')
+            if self.current_command is None:
+                missing_data.append('command')
+
+            if missing_data:
+                self.get_logger().debug(f'Waiting for data: {", ".join(missing_data)}')
+
+    def actions_to_trajectory(self, actions):
+        """Convert model actions to ROS JointTrajectory message"""
+        trajectory = JointTrajectory()
+        trajectory.joint_names = [f'joint_{i}' for i in range(len(actions))]  # Adjust joint names as needed
+
+        point = JointTrajectoryPoint()
+        point.positions = actions.cpu().numpy().tolist()
+        point.velocities = [0.0] * len(actions)  # Zero velocities for now
+        point.accelerations = [0.0] * len(actions)  # Zero accelerations for now
+
+        # Set execution time (0.1 seconds from now)
+        point.time_from_start = Duration(sec=0, nanosec=100000000)  # 100ms
+
+        trajectory.points = [point]
+
+        return trajectory
+
+    def emergency_stop(self):
+        """Emergency stop function"""
+        trajectory = JointTrajectory()
+        trajectory.joint_names = [f'joint_{i}' for i in range(14)]  # Example humanoid joints
+
+        point = JointTrajectoryPoint()
+        point.positions = [0.0] * 14  # Zero all joint positions
+        point.velocities = [0.0] * 14
+        point.accelerations = [0.0] * 14
+        point.time_from_start = Duration(sec=0, nanosec=10000000)  # 10ms
+
+        trajectory.points = [point]
+        self.joint_traj_pub.publish(trajectory)
+
+def main(args=None):
+    rclpy.init(args=args)
+
+    vla_controller = VLAHumanoidController()
+
+    try:
+        rclpy.spin(vla_controller)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        vla_controller.destroy_node()
+        rclpy.shutdown()
+
+if __name__ == '__main__':
+    main()
+```
+
+## Challenges and Advanced Considerations
+
+### 1. Computational Requirements and Edge Deployment
+
+VLA systems require significant computational resources. For humanoid robotics, consider:
+
+- **Model Compression**: Knowledge distillation, pruning, and quantization
+- **Edge Acceleration**: GPU, TPU, or specialized AI chips
+- **Efficient Architectures**: MobileNet, EfficientNet variants for vision processing
+
+### 2. Safety and Robustness in Human Environments
+
+```python
+class SafetyConstrainedVLA:
+    def __init__(self, base_vla_model, safety_threshold=0.8):
+        self.base_model = base_vla_model
+        self.safety_threshold = safety_threshold
+        self.safety_checker = self._build_safety_checker()
+
+    def _build_safety_checker(self):
+        """Build safety checking network"""
+        return nn.Sequential(
+            nn.Linear(512 + 14 + 14, 256),  # context + action + state
+            nn.ReLU(),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Linear(128, 1),
+            nn.Sigmoid()
+        )
+
+    def safe_forward(self, *args, **kwargs):
+        """Forward pass with safety constraints"""
+        # Get initial action from VLA
+        outputs = self.base_model(*args, **kwargs)
+        initial_action = outputs['actions']
+
+        # Check safety of proposed action
+        safety_score = self._evaluate_safety(
+            outputs['fused_features'],
+            initial_action,
+            kwargs['proprio_input']
+        )
+
+        # If unsafe, modify action or return safe default
+        if safety_score < self.safety_threshold:
+            safe_action = self._generate_safe_fallback(
+                kwargs['proprio_input'],
+                kwargs['vision_input']
+            )
+            outputs['actions'] = safe_action
+            outputs['safety_override'] = True
+        else:
+            outputs['safety_override'] = False
+
+        return outputs
+
+    def _evaluate_safety(self, context, action, state):
+        """Evaluate safety of action"""
+        safety_input = torch.cat([context, action, state], dim=-1)
+        safety_score = self.safety_checker(safety_input)
+        return safety_score
+
+    def _generate_safe_fallback(self, state, vision):
+        """Generate safe fallback action"""
+        # Return zero action or home position as safe fallback
+        return torch.zeros_like(state[:7])  # Assuming first 7 are position commands
+```
+
+### 3. Continual Learning and Adaptation
+
+```python
+class ContinualLearningVLA:
+    def __init__(self, base_model, memory_size=1000):
+        self.base_model = base_model
+        self.replay_buffer = ExperienceReplay(memory_size)
+        self.meta_learner = self._build_meta_learner()
+
+    def _build_meta_learner(self):
+        """Build meta-learning component for adaptation"""
+        return nn.Sequential(
+            nn.Linear(512 * 2, 512),  # combined context and task embedding
+            nn.ReLU(),
+            nn.Linear(512, 256),
+            nn.ReLU(),
+            nn.Linear(256, 512)  # output adaptation parameters
+        )
+
+    def adapt_to_new_task(self, task_data):
+        """Adapt model to new task using meta-learning"""
+        # Update replay buffer with new task data
+        for transition in task_data:
+            self.replay_buffer.push(transition)
+
+        # Sample from replay buffer for meta-learning update
+        batch = self.replay_buffer.sample(32)
+
+        # Compute meta-loss and update
+        meta_loss = self._compute_meta_loss(batch)
+        return meta_loss
+
+    def _compute_meta_loss(self, batch):
+        """Compute meta-learning loss"""
+        # Implementation of MAML or Reptile-style meta-learning
+        # This is a simplified version
+        pass
+```
+
+## Evaluation and Benchmarking
+
+### VLA Performance Metrics
+
+1. **Task Success Rate**: Percentage of tasks completed successfully
+2. **Language Grounding Accuracy**: How well language commands are interpreted
+3. **Action Precision**: Accuracy of executed actions vs. intended actions
+4. **Generalization**: Performance on unseen tasks/environments
+5. **Safety Compliance**: Percentage of safe actions taken
+
+## Future Directions
+
+- **Foundation Models**: Larger-scale pre-trained VLA models (e.g., VILA, RT-2, etc.)
+- **Embodied Learning**: Models that learn through physical interaction and exploration
+- **Multi-Agent Coordination**: Multiple VLA-enabled robots working together
+- **Continual Learning**: Lifelong learning systems that improve over time
+- **Neuromorphic Integration**: Hardware-software co-design for efficient VLA execution
+
+## References
+
+1. Zhu, Y., et al. (2023). Vision-Language-Action Models for Embodied AI. arXiv preprint arXiv:2306.17840.
+
+2. Brohan, A., et al. (2022). RT-1: Robotics Transformer for Real-World Control at Scale. arXiv preprint arXiv:2212.06817.
+
+3. Chen, R. T., et al. (2024). VIMA: Robot Manipulation with Visual prompting. International Conference on Learning Representations.
+
+4. Ahn, M., et al. (2022). Do as I Can, Not as I Say: Grounding Language in Robotic Affordances. Conference on Robot Learning.
+
+5. Sharma, S., et al. (2023). RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control. arXiv preprint arXiv:2307.15818.
+
+6. Huang, S., et al. (2022). Inner Monologue: Embodied Reasoning through Planning with Language Models. Conference on Robot Learning.

@@ -1,0 +1,618 @@
+# Architecture Design: Complete Humanoid Robot System
+
+## Introduction to Humanoid Architecture
+
+Designing a complete humanoid robot architecture requires careful consideration of multiple interacting subsystems. The architecture must balance computational efficiency, real-time performance, safety, and modularity while enabling complex behaviors.
+
+![Humanoid Architecture Layers](pathname:///docs/assets/diagrams/humanoid-architecture-layers.png)
+
+## System Architecture Principles
+
+### 1. Modularity and Separation of Concerns
+
+The architecture follows a modular design where each component has a well-defined responsibility:
+
+```python
+# Example modular architecture components
+class HumanoidArchitecture:
+    def __init__(self):
+        self.perception_module = PerceptionModule()
+        self.cognition_module = CognitionModule()
+        self.navigation_module = NavigationModule()
+        self.manipulation_module = ManipulationModule()
+        self.control_module = ControlModule()
+        self.communication_module = CommunicationModule()
+        self.safety_module = SafetyModule()
+
+    def execute_behavior(self, behavior_request):
+        # Each module contributes to the behavior
+        perception_data = self.perception_module.process_sensors()
+        cognitive_plan = self.cognition_module.plan_action(
+            perception_data, behavior_request
+        )
+        navigation_commands = self.navigation_module.plan_path(
+            cognitive_plan.navigation_target
+        )
+        manipulation_commands = self.manipulation_module.plan_grasp(
+            cognitive_plan.manipulation_target
+        )
+        control_commands = self.control_module.generate_joint_commands(
+            navigation_commands, manipulation_commands
+        )
+        self.safety_module.validate_commands(control_commands)
+        self.control_module.execute_commands(control_commands)
+```
+
+### 2. Layered Architecture
+
+The system follows a layered architecture pattern:
+
+```
+┌─────────────────────────────────────────┐
+│           APPLICATION LAYER             │
+│  - Task planning                        │
+│  - Behavior trees                       │
+│  - User interfaces                      │
+└─────────────────────────────────────────┘
+┌─────────────────────────────────────────┐
+│           COGNITION LAYER               │
+│  - Natural language processing          │
+│  - Task decomposition                   │
+│  - Decision making                      │
+└─────────────────────────────────────────┘
+┌─────────────────────────────────────────┐
+│           PERCEPTION LAYER              │
+│  - Vision processing                    │
+│  - SLAM                                 │
+│  - Object detection                     │
+│  - State estimation                     │
+└─────────────────────────────────────────┘
+┌─────────────────────────────────────────┐
+│           PLANNING LAYER                │
+│  - Path planning                        │
+│  - Motion planning                      │
+│  - Trajectory generation                │
+└─────────────────────────────────────────┘
+┌─────────────────────────────────────────┐
+│           CONTROL LAYER                 │
+│  - Whole-body control                   │
+│  - Balance control                      │
+│  - Joint control                        │
+└─────────────────────────────────────────┘
+┌─────────────────────────────────────────┐
+│           HARDWARE LAYER                │
+│  - Actuator interfaces                  │
+│  - Sensor interfaces                    │
+│  - Communication protocols              │
+└─────────────────────────────────────────┘
+```
+
+### 3. Component-Based Design
+
+Each architectural component follows the component-based design pattern:
+
+```python
+from abc import ABC, abstractmethod
+
+class Component(ABC):
+    @abstractmethod
+    def initialize(self):
+        pass
+
+    @abstractmethod
+    def execute(self, input_data):
+        pass
+
+    @abstractmethod
+    def shutdown(self):
+        pass
+
+class PerceptionComponent(Component):
+    def __init__(self):
+        self.cameras = []
+        self.lidars = []
+        self.imus = []
+
+    def initialize(self):
+        # Initialize all perception sensors
+        for camera in self.cameras:
+            camera.initialize()
+        for lidar in self.lidars:
+            lidar.initialize()
+        for imu in self.imus:
+            imu.initialize()
+
+    def execute(self, sensor_data):
+        # Process sensor data and return perception results
+        results = {}
+        results['objects'] = self.detect_objects(sensor_data['camera'])
+        results['location'] = self.estimate_pose(sensor_data['imu'], sensor_data['lidar'])
+        return results
+
+    def shutdown(self):
+        # Clean up all perception sensors
+        for camera in self.cameras:
+            camera.shutdown()
+        for lidar in self.lidars:
+            lidar.shutdown()
+        for imu in self.imus:
+            imu.shutdown()
+```
+
+## Real-Time Architecture
+
+### 1. Rate Monotonic Scheduling
+
+The system uses rate monotonic scheduling for real-time tasks:
+
+```python
+import threading
+import time
+from collections import namedtuple
+
+Task = namedtuple('Task', ['name', 'period', 'wcet', 'deadline'])
+
+class RealTimeScheduler:
+    def __init__(self):
+        self.tasks = [
+            Task('control_loop', 0.01, 0.005, 0.01),      # 100Hz
+            Task('perception', 0.033, 0.02, 0.033),       # 30Hz
+            Task('planning', 0.1, 0.05, 0.1),             # 10Hz
+            Task('communication', 0.2, 0.01, 0.2),        # 5Hz
+        ]
+        self.task_threads = {}
+
+    def start_scheduling(self):
+        for task in self.tasks:
+            thread = threading.Thread(target=self.run_task, args=(task,))
+            thread.daemon = True
+            thread.start()
+            self.task_threads[task.name] = thread
+
+    def run_task(self, task):
+        next_run = time.time()
+        while True:
+            # Execute task
+            self.execute_task_logic(task)
+
+            # Wait until next period
+            next_run += task.period
+            sleep_time = next_run - time.time()
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+            else:
+                print(f"Task {task.name} missed deadline!")
+
+    def execute_task_logic(self, task):
+        # Execute the specific task logic
+        if task.name == 'control_loop':
+            self.control_loop()
+        elif task.name == 'perception':
+            self.perception_loop()
+        elif task.name == 'planning':
+            self.planning_loop()
+        elif task.name == 'communication':
+            self.communication_loop()
+```
+
+### 2. Data Flow Architecture
+
+The system implements a data flow architecture for efficient processing:
+
+```python
+from collections import deque
+import threading
+
+class DataFlowProcessor:
+    def __init__(self):
+        self.buffers = {
+            'raw_sensors': deque(maxlen=5),
+            'processed_perception': deque(maxlen=5),
+            'planning_inputs': deque(maxlen=5),
+            'control_commands': deque(maxlen=5)
+        }
+        self.processing_pipelines = [
+            self.sensor_processing_pipeline,
+            self.perception_pipeline,
+            self.planning_pipeline,
+            self.control_pipeline
+        ]
+
+    def sensor_processing_pipeline(self, raw_data):
+        # Process raw sensor data
+        processed = {}
+        processed['camera'] = self.process_camera_data(raw_data['camera'])
+        processed['lidar'] = self.process_lidar_data(raw_data['lidar'])
+        processed['imu'] = self.process_imu_data(raw_data['imu'])
+        return processed
+
+    def perception_pipeline(self, sensor_data):
+        # Extract meaningful information from sensor data
+        perception_result = {}
+        perception_result['objects'] = self.detect_objects(sensor_data['camera'])
+        perception_result['map'] = self.build_map(sensor_data['lidar'])
+        perception_result['pose'] = self.estimate_pose(sensor_data['imu'])
+        return perception_result
+
+    def planning_pipeline(self, perception_data, goal):
+        # Plan actions based on perception and goals
+        plan = {}
+        plan['navigation'] = self.plan_navigation(
+            perception_data['map'], goal['location']
+        )
+        plan['manipulation'] = self.plan_manipulation(
+            perception_data['objects'], goal['object']
+        )
+        return plan
+
+    def control_pipeline(self, planning_data):
+        # Generate low-level control commands
+        commands = {}
+        commands['navigation'] = self.generate_navigation_commands(
+            planning_data['navigation']
+        )
+        commands['manipulation'] = self.generate_manipulation_commands(
+            planning_data['manipulation']
+        )
+        return commands
+```
+
+## Communication Architecture
+
+### 1. Message-Based Communication
+
+The system uses a message-based communication pattern:
+
+```python
+import json
+from datetime import datetime
+
+class Message:
+    def __init__(self, msg_type, source, destination, data, timestamp=None):
+        self.type = msg_type
+        self.source = source
+        self.destination = destination
+        self.data = data
+        self.timestamp = timestamp or datetime.now().isoformat()
+        self.message_id = self.generate_message_id()
+
+    def generate_message_id(self):
+        import hashlib
+        import time
+        return hashlib.md5(
+            f"{self.type}_{self.source}_{self.timestamp}".encode()
+        ).hexdigest()[:8]
+
+class MessageBus:
+    def __init__(self):
+        self.subscribers = {}
+        self.message_queue = deque()
+        self.lock = threading.Lock()
+
+    def subscribe(self, msg_type, callback):
+        if msg_type not in self.subscribers:
+            self.subscribers[msg_type] = []
+        self.subscribers[msg_type].append(callback)
+
+    def publish(self, message):
+        with self.lock:
+            self.message_queue.append(message)
+
+        # Deliver to subscribers
+        if message.type in self.subscribers:
+            for callback in self.subscribers[message.type]:
+                callback(message)
+
+    def process_messages(self):
+        while self.message_queue:
+            message = self.message_queue.popleft()
+            if message.type in self.subscribers:
+                for callback in self.subscribers[message.type]:
+                    callback(message)
+
+# Example usage
+def setup_communication_architecture():
+    bus = MessageBus()
+
+    # Subscribe to different message types
+    bus.subscribe('sensor_data', process_sensor_message)
+    bus.subscribe('perception_result', process_perception_message)
+    bus.subscribe('planning_result', process_planning_message)
+    bus.subscribe('control_command', process_control_message)
+
+    return bus
+```
+
+### 2. Service-Based Communication
+
+For synchronous operations, the system uses service-based communication:
+
+```python
+from enum import Enum
+
+class ServiceStatus(Enum):
+    SUCCESS = "success"
+    FAILURE = "failure"
+    TIMEOUT = "timeout"
+    NOT_AVAILABLE = "not_available"
+
+class ServiceRequest:
+    def __init__(self, service_name, parameters, timeout=5.0):
+        self.service_name = service_name
+        self.parameters = parameters
+        self.timeout = timeout
+        self.request_id = self.generate_request_id()
+        self.timestamp = time.time()
+
+class ServiceResponse:
+    def __init__(self, request_id, status, result=None, error_message=None):
+        self.request_id = request_id
+        self.status = status
+        self.result = result
+        self.error_message = error_message
+        self.timestamp = time.time()
+
+class ServiceManager:
+    def __init__(self):
+        self.services = {}
+        self.pending_requests = {}
+
+    def register_service(self, name, handler):
+        self.services[name] = handler
+
+    def call_service(self, request):
+        if request.service_name not in self.services:
+            return ServiceResponse(
+                request.request_id,
+                ServiceStatus.NOT_AVAILABLE,
+                error_message=f"Service {request.service_name} not available"
+            )
+
+        try:
+            result = self.services[request.service_name](request.parameters)
+            return ServiceResponse(
+                request.request_id,
+                ServiceStatus.SUCCESS,
+                result=result
+            )
+        except Exception as e:
+            return ServiceResponse(
+                request.request_id,
+                ServiceStatus.FAILURE,
+                error_message=str(e)
+            )
+
+    def get_service_status(self, service_name):
+        if service_name in self.services:
+            # Check if service is responsive
+            test_request = ServiceRequest(service_name, {}, timeout=1.0)
+            response = self.call_service(test_request)
+            return response.status
+        return ServiceStatus.NOT_AVAILABLE
+```
+
+## Safety Architecture
+
+### 1. Safety Layers
+
+The architecture implements multiple safety layers:
+
+```python
+class SafetyArchitecture:
+    def __init__(self):
+        self.safety_layers = [
+            self.functional_safety_layer,
+            self.operational_safety_layer,
+            self.emergency_safety_layer
+        ]
+        self.safety_monitor = SafetyMonitor()
+
+    def functional_safety_layer(self, command):
+        # Check if command is functionally safe
+        if self.safety_monitor.is_command_safe(command):
+            return command
+        else:
+            return self.generate_safe_command(command)
+
+    def operational_safety_layer(self, command):
+        # Check operational constraints
+        if self.safety_monitor.is_operational_safe(command):
+            return command
+        else:
+            return self.generate_safe_command(command)
+
+    def emergency_safety_layer(self, command):
+        # Emergency safety checks
+        if self.safety_monitor.emergency_condition_detected():
+            return self.emergency_stop_command()
+        return command
+
+    def validate_command_chain(self, command):
+        validated_command = command
+        for layer in self.safety_layers:
+            validated_command = layer(validated_command)
+        return validated_command
+
+class SafetyMonitor:
+    def __init__(self):
+        self.safety_constraints = self.load_safety_constraints()
+        self.emergency_conditions = []
+        self.safety_history = deque(maxlen=100)
+
+    def is_command_safe(self, command):
+        # Check against functional safety constraints
+        for constraint in self.safety_constraints['functional']:
+            if not self.check_constraint(command, constraint):
+                return False
+        return True
+
+    def is_operational_safe(self, command):
+        # Check against operational safety constraints
+        for constraint in self.safety_constraints['operational']:
+            if not self.check_constraint(command, constraint):
+                return False
+        return True
+
+    def emergency_condition_detected(self):
+        # Check for emergency conditions
+        return len(self.emergency_conditions) > 0
+
+    def check_constraint(self, command, constraint):
+        # Generic constraint checking
+        if constraint['type'] == 'velocity_limit':
+            return abs(command.velocity) <= constraint['limit']
+        elif constraint['type'] == 'position_limit':
+            return constraint['min'] <= command.position <= constraint['max']
+        elif constraint['type'] == 'force_limit':
+            return abs(command.force) <= constraint['limit']
+        return True
+```
+
+## Scalability Architecture
+
+### 1. Microservices Pattern
+
+For complex systems, a microservices pattern can be used:
+
+```python
+class MicroserviceArchitecture:
+    def __init__(self):
+        self.services = {
+            'perception_service': PerceptionService(),
+            'planning_service': PlanningService(),
+            'control_service': ControlService(),
+            'communication_service': CommunicationService(),
+            'safety_service': SafetyService()
+        }
+        self.service_discovery = ServiceDiscovery()
+        self.load_balancer = LoadBalancer()
+
+    def route_request(self, service_name, request):
+        # Find available service instance
+        service_instance = self.service_discovery.find_service(service_name)
+
+        if service_instance:
+            # Route request to service
+            return self.load_balancer.route_request(service_instance, request)
+        else:
+            return self.handle_service_unavailable(service_name)
+
+class ServiceDiscovery:
+    def __init__(self):
+        self.service_registry = {}
+        self.heartbeat_monitor = HeartbeatMonitor()
+
+    def register_service(self, service_name, service_address):
+        self.service_registry[service_name] = service_address
+        self.heartbeat_monitor.start_monitoring(service_address)
+
+    def find_service(self, service_name):
+        if service_name in self.service_registry:
+            address = self.service_registry[service_name]
+            if self.heartbeat_monitor.is_service_healthy(address):
+                return address
+        return None
+```
+
+## Performance Architecture
+
+### 1. Parallel Processing
+
+The architecture supports parallel processing where appropriate:
+
+```python
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+import multiprocessing
+
+class ParallelArchitecture:
+    def __init__(self):
+        self.num_cores = multiprocessing.cpu_count()
+        self.thread_pool = ThreadPoolExecutor(max_workers=self.num_cores)
+        self.process_pool = ProcessPoolExecutor(max_workers=self.num_cores // 2)
+
+    def parallel_perception(self, sensor_data_list):
+        # Process multiple sensor streams in parallel
+        futures = []
+        for sensor_data in sensor_data_list:
+            future = self.thread_pool.submit(self.process_sensor_stream, sensor_data)
+            futures.append(future)
+
+        results = [future.result() for future in futures]
+        return results
+
+    def parallel_planning(self, planning_tasks):
+        # Execute multiple planning tasks in parallel
+        futures = []
+        for task in planning_tasks:
+            future = self.process_pool.submit(self.execute_planning_task, task)
+            futures.append(future)
+
+        results = [future.result() for future in futures]
+        return results
+
+    def process_sensor_stream(self, sensor_data):
+        # Process individual sensor stream
+        return self.perception_module.process(sensor_data)
+
+    def execute_planning_task(self, task):
+        # Execute individual planning task
+        return self.planning_module.plan(task)
+```
+
+## Architecture Validation
+
+### 1. Architecture Analysis
+
+```python
+class ArchitectureAnalyzer:
+    def __init__(self, architecture):
+        self.architecture = architecture
+        self.metrics = {}
+
+    def analyze_architecture(self):
+        analysis_results = {
+            'modularity_score': self.calculate_modularity(),
+            'coupling_score': self.calculate_coupling(),
+            'complexity_score': self.calculate_complexity(),
+            'performance_score': self.estimate_performance(),
+            'safety_score': self.assess_safety(),
+            'scalability_score': self.assess_scalability()
+        }
+        return analysis_results
+
+    def calculate_modularity(self):
+        # Measure how well components are separated
+        total_components = len(self.architecture.components)
+        well_defined_interfaces = sum(
+            1 for comp in self.architecture.components
+            if self.has_well_defined_interface(comp)
+        )
+        return well_defined_interfaces / total_components if total_components > 0 else 0
+
+    def calculate_coupling(self):
+        # Measure inter-component dependencies
+        total_dependencies = self.count_dependencies()
+        max_possible_dependencies = self.calculate_max_dependencies()
+        return total_dependencies / max_possible_dependencies if max_possible_dependencies > 0 else 0
+
+    def calculate_complexity(self):
+        # Estimate architectural complexity
+        component_count = len(self.architecture.components)
+        connection_count = self.count_connections()
+        return (component_count + connection_count) / 2
+```
+
+## Best Practices for Architecture Design
+
+1. **Separation of Concerns**: Each component should have a single, well-defined responsibility
+2. **Loose Coupling**: Components should be minimally dependent on each other
+3. **High Cohesion**: Related functionality should be grouped together
+4. **Interface Stability**: Public interfaces should change infrequently
+5. **Real-time Compliance**: Architecture must meet timing requirements
+6. **Safety by Design**: Safety considerations should be built into the architecture
+7. **Testability**: Architecture should support easy testing of components
+8. **Maintainability**: Architecture should be easy to understand and modify
+
+## References
+
+All architecture design principles in this chapter are based on research in software architecture, real-time systems, and robotics systems design.

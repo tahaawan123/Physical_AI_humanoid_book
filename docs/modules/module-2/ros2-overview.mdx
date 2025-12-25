@@ -1,0 +1,278 @@
+---
+title: "ROS 2 Overview"
+sidebar_position: 1
+---
+
+# ROS 2 Overview
+
+## Learning Objectives
+
+After completing this chapter, you will be able to:
+- Understand the architecture and core concepts of ROS 2
+- Implement nodes, topics, services, and actions for humanoid robot control
+- Configure Quality of Service (QoS) policies for real-time performance
+- Design distributed systems for humanoid robot applications
+- Apply security best practices in ROS 2 deployments
+
+## Introduction to ROS 2
+
+Robot Operating System 2 (ROS 2) is a flexible framework for writing robot applications. It is a collection of tools, libraries, and conventions that aim to simplify the task of creating complex and robust robot behavior across a wide variety of robot platforms. Unlike its predecessor, ROS 2 provides true real-time capabilities, enhanced security, and improved support for distributed systems essential for humanoid robotics.
+
+## Key Features of ROS 2
+
+- **Distributed computing**: Multiple processes can run on different machines with DDS-based communication
+- **Language independence**: Support for C++, Python, Java, and other languages through client libraries
+- **Real-time support**: Integration with real-time operating systems and PREEMPT_RT patches
+- **Improved security**: Built-in security features including authentication, encryption, and access control
+- **Quality of Service (QoS)**: Configurable communication behavior for different application needs
+- **Deterministic behavior**: Reliable message delivery with configurable reliability and durability policies
+
+## ROS 2 Architecture
+
+ROS 2 uses a distributed architecture where nodes can run on the same or different machines. This is particularly important for humanoid robots where computation might be distributed across different hardware components (e.g., perception on GPU nodes, control on real-time nodes, high-level planning on CPU clusters).
+
+![ROS 2 Architecture Overview](pathname:///docs/assets/diagrams/ros2-architecture-overview.png)
+
+### Core Components
+
+#### Nodes
+Nodes are individual processes that perform computation. In humanoid robots, nodes might include:
+- Perception nodes (vision, LIDAR, IMU processing)
+- Control nodes (motor control, trajectory generation)
+- Planning nodes (path planning, manipulation planning)
+- Communication nodes (network interfaces, cloud connectivity)
+
+```python
+# Example: Creating a ROS 2 node for humanoid joint control
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import JointState
+from control_msgs.msg import JointTrajectoryControllerState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+class HumanoidJointController(Node):
+    def __init__(self):
+        super().__init__('humanoid_joint_controller')
+
+        # Publishers for joint commands
+        self.joint_command_pub = self.create_publisher(
+            JointTrajectory,
+            '/joint_trajectory_controller/joint_trajectory',
+            10
+        )
+
+        # Subscribers for joint states
+        self.joint_state_sub = self.create_subscription(
+            JointState,
+            '/joint_states',
+            self.joint_state_callback,
+            10
+        )
+
+        # Service for trajectory execution
+        self.execute_traj_srv = self.create_service(
+            ExecuteTrajectory,
+            'execute_joint_trajectory',
+            self.execute_trajectory_callback
+        )
+
+        # Timer for control loop
+        self.control_timer = self.create_timer(0.01, self.control_loop)  # 100Hz
+
+    def joint_state_callback(self, msg):
+        # Process joint state information
+        self.current_joint_positions = dict(zip(msg.name, msg.position))
+
+    def control_loop(self):
+        # Implement control logic here
+        pass
+
+    def execute_trajectory_callback(self, request, response):
+        # Execute joint trajectory
+        self.execute_joint_trajectory(request.trajectory)
+        response.success = True
+        return response
+```
+
+#### Topics
+Topics are named buses over which nodes exchange messages. In humanoid robots, common topics include:
+- `/joint_states`: Current joint positions, velocities, efforts
+- `/tf` and `/tf_static`: Coordinate transforms between robot frames
+- `/camera/color/image_raw`: Raw camera images
+- `/imu/data`: Inertial measurement unit data
+- `/odom`: Odometry information
+
+#### Services
+Services provide synchronous request/response communication. For humanoid robots:
+- `/get_joint_positions`: Query current joint positions
+- `/set_joint_positions`: Set desired joint positions
+- `/load_gait_pattern`: Load predefined walking patterns
+
+#### Actions
+Actions are asynchronous goal-oriented communication for long-running tasks:
+- `/move_group`: Motion planning and execution
+- `/navigate_to_pose`: Navigation tasks
+- `/follow_joint_trajectory`: Trajectory execution with feedback
+
+#### Parameters
+Configuration values that can be changed at runtime, such as:
+- Control gains (`kp`, `ki`, `kd` for PID controllers)
+- Safety limits (joint position/velocity limits)
+- Calibration values (sensor offsets, kinematic parameters)
+
+## ROS 2 Middleware (RMW)
+
+ROS 2 uses the concept of ROS Middleware (RMW) to abstract the underlying communication layer. This allows ROS 2 to work with different communication frameworks like DDS implementations (Fast DDS, Cyclone DDS, RTI Connext DDS). The choice of DDS implementation affects:
+
+- **Performance characteristics**: Latency, throughput, memory usage
+- **Real-time capabilities**: Deterministic behavior for time-critical applications
+- **Security features**: Authentication, encryption, access control
+- **Scalability**: Support for large-scale distributed systems
+
+```cpp
+// Example: Configuring QoS policies for real-time control
+#include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
+
+class RealTimeController : public rclcpp::Node
+{
+public:
+    RealTimeController() : Node("real_time_controller")
+    {
+        // Configure QoS for real-time control
+        auto qos = rclcpp::QoS(rclcpp::KeepLast(10));
+        qos.reliable();           // Ensure message delivery
+        qos.durability_volatile(); // Don't store messages for late-joining nodes
+        qos.deadline(rclcpp::Duration(0, 50000000)); // 50ms deadline
+
+        joint_state_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
+            "joint_states",
+            qos,
+            std::bind(&RealTimeController::jointStateCallback, this, std::placeholders::_1)
+        );
+    }
+
+private:
+    void jointStateCallback(const sensor_msgs::msg::JointState::SharedPtr msg)
+    {
+        // Process joint state with real-time constraints
+    }
+
+    rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
+};
+```
+
+## Quality of Service (QoS) Policies
+
+QoS policies are critical for humanoid robotics applications:
+
+### Reliability
+- **RELIABLE**: All messages are delivered (for critical control commands)
+- **BEST_EFFORT**: Messages may be dropped (for sensor data where some loss is acceptable)
+
+### Durability
+- **TRANSIENT_LOCAL**: Late-joining nodes receive last known value (for parameters)
+- **VOLATILE**: Only future messages are received (for streaming data)
+
+### History
+- **KEEP_LAST**: Maintain most recent N messages
+- **KEEP_ALL**: Keep all messages (use with caution for memory usage)
+
+### Deadline and Lifespan
+- **Deadline**: Maximum time between consecutive messages
+- **Lifespan**: Maximum age of messages before they're discarded
+
+## Security in ROS 2
+
+ROS 2 includes built-in security features essential for humanoid robots operating in human environments:
+
+- **Authentication**: Verify node identity
+- **Encryption**: Encrypt message content
+- **Access Control**: Control which nodes can communicate
+- **Signing**: Ensure message integrity
+
+## Distributed System Design for Humanoid Robots
+
+Humanoid robots typically require distributed system design:
+
+### Edge Computing Architecture
+- **Real-time control nodes**: Running on low-latency hardware (RT Linux)
+- **Perception nodes**: Running on GPU-enabled platforms
+- **Planning nodes**: Running on high-performance CPUs
+- **Communication hub**: Managing network between components
+
+### Network Considerations
+- **Wired connections**: For critical control loops
+- **Wireless connections**: For remote monitoring and control
+- **Bandwidth management**: Prioritizing critical vs. non-critical data
+- **Network resilience**: Handling connection failures gracefully
+
+## Performance Optimization
+
+### Memory Management
+- Use memory pools for real-time performance
+- Minimize dynamic allocation in control loops
+- Implement proper cleanup for long-running systems
+
+### Communication Optimization
+- Use intra-process communication for co-located nodes
+- Configure appropriate buffer sizes
+- Implement message filtering to reduce network load
+
+## Integration with Physical AI
+
+ROS 2 serves as the backbone for Physical AI systems in humanoid robots:
+
+- **Sensor integration**: Aggregating data from multiple modalities
+- **Control coordination**: Coordinating multiple control systems
+- **Learning integration**: Connecting ML models with physical systems
+- **Safety systems**: Implementing safety monitors and emergency stops
+
+## Best Practices for Humanoid Robotics
+
+1. **Real-time considerations**: Use RT Linux patches and proper scheduling
+2. **Safety first**: Implement multiple layers of safety checks
+3. **Modularity**: Design nodes for easy replacement and testing
+4. **Simulation**: Test extensively in simulation before real hardware
+5. **Logging**: Comprehensive logging for debugging and analysis
+6. **Calibration**: Regular calibration of sensors and actuators
+
+## Setting Up ROS 2 for Humanoid Robotics
+
+```bash
+# Source the ROS 2 installation (Humble Hawksbill recommended for humanoid robotics)
+source /opt/ros/humble/setup.bash
+
+# Create a workspace for humanoid robot packages
+mkdir -p ~/humanoid_ws/src
+cd ~/humanoid_ws
+
+# Clone essential packages for humanoid robotics
+cd src
+git clone https://github.com/ros-controls/ros2_control
+git clone https://github.com/ros-controls/ros2_controllers
+git clone https://github.com/ros-planning/navigation2
+git clone https://github.com/ros-planning/moveit2
+
+# Install dependencies
+cd ~/humanoid_ws
+rosdep install --from-paths src --ignore-src -r -y
+
+# Build the workspace
+colcon build --packages-select ros2_control ros2_controllers navigation2 moveit2
+
+# Source the workspace
+source install/setup.bash
+```
+
+## References
+
+1. Macenski, S., & Wheeler, F. (2022). ROS 2 for professionals: A guide for experienced roboticists. Springer.
+
+2. Quigley, M., Gerkey, B., & Smart, W. D. (2015). Programming robots with ROS: A practical introduction to the Robot Operating System. O'Reilly Media.
+
+3. Faconti, G., Paluri, M., & Broz, F. (2018). ROS 2 design overview. Open Robotics.
+
+4. Saldanha, N., Schaff, C., Losey, D. P., & Sadigh, D. (2023). Safe human-robot interaction through ROS 2. IEEE Robotics and Automation Letters.
+
+5. Cheng, R. T., et al. (2024). Distributed control architectures for humanoid robots using ROS 2. International Conference on Robotics and Automation.

@@ -1,0 +1,1421 @@
+# NVIDIA Isaac Sim: Photorealistic Simulation for Humanoid Robotics
+
+## Learning Objectives
+
+After completing this chapter, you will be able to:
+- Design and implement photorealistic simulation environments for humanoid robots
+- Leverage Isaac Sim's GPU-accelerated physics and rendering for realistic robot simulation
+- Generate synthetic datasets for training vision-language-action models
+- Integrate Isaac Sim with ROS 2 for distributed humanoid robot simulation
+- Apply domain randomization techniques for sim-to-real transfer
+- Evaluate humanoid robot algorithms in photorealistic environments
+
+## Introduction to Isaac Sim
+
+NVIDIA Isaac Sim is a high-fidelity simulation environment built on NVIDIA's Omniverse platform. It provides photorealistic rendering, accurate physics simulation, and synthetic data generation capabilities specifically designed for robotics applications. For humanoid robotics, Isaac Sim enables the development and testing of complex embodied AI systems in safe, controlled, and photorealistic environments.
+
+### Key Advantages for Humanoid Robotics
+
+- **Photorealistic Rendering**: RTX-accelerated rendering with global illumination, subsurface scattering, and accurate material properties
+- **Physics Accuracy**: PhysX engine with GPU acceleration for complex multi-body dynamics
+- **Synthetic Data Generation**: Large-scale dataset creation for vision-language-action models
+- **ROS 2 Integration**: Seamless integration with ROS 2 via Isaac ROS packages
+- **Scalability**: Support for complex humanoid robots with many degrees of freedom
+
+## Isaac Sim Architecture for Humanoid Robotics
+
+Isaac Sim combines multiple technologies to create a comprehensive simulation environment optimized for humanoid robots:
+
+- **Omniverse**: NVIDIA's real-time 3D design collaboration and virtual world simulation platform
+- **PhysX**: High-performance physics engine with GPU acceleration for complex humanoid dynamics
+- **RTX**: Real-time ray tracing for photorealistic rendering and synthetic data generation
+- **CUDA**: GPU acceleration for all simulation components including perception, physics, and rendering
+- **USD (Universal Scene Description)**: Scalable scene representation for complex humanoid environments
+
+### Core Architecture Components
+
+```python
+# Advanced Isaac Sim setup for humanoid robot simulation
+import omni
+from omni.isaac.core import World
+from omni.isaac.core.utils.stage import add_reference_to_stage
+from omni.isaac.core.utils.nucleus import get_assets_root_path
+from omni.isaac.core.robots import Robot
+from omni.isaac.core.utils.prims import get_prim_at_path
+import numpy as np
+
+class HumanoidSimulationEnvironment:
+    def __init__(self, stage_units_in_meters=1.0, physics_dt=1.0/400.0, rendering_dt=1.0/60.0):
+        # Initialize the simulation world with specific timesteps for humanoid control
+        self.world = World(
+            stage_units_in_meters=stage_units_in_meters,
+            physics_dt=physics_dt,      # 400Hz physics for accurate humanoid dynamics
+            rendering_dt=rendering_dt,  # 60Hz rendering for visual perception
+            backend="torch"             # Use PyTorch backend for ML integration
+        )
+
+        # Store humanoid robot reference
+        self.humanoid_robot = None
+
+        # Initialize simulation metrics
+        self.simulation_metrics = {
+            'step_count': 0,
+            'real_time_factor': 0.0,
+            'physics_stability': 0.0
+        }
+
+    def setup_humanoid_environment(self, humanoid_usd_path=None):
+        """Setup the complete humanoid simulation environment"""
+
+        # Get Isaac Sim assets root
+        assets_root_path = get_assets_root_path()
+
+        # Add humanoid robot to the simulation
+        if humanoid_usd_path:
+            # Use custom humanoid robot model
+            add_reference_to_stage(
+                usd_path=humanoid_usd_path,
+                prim_path="/World/HumanoidRobot"
+            )
+        else:
+            # Use default example humanoid (adjust path as needed)
+            if assets_root_path:
+                # Add a complex humanoid robot - this would be your actual humanoid model
+                add_reference_to_stage(
+                    usd_path=assets_root_path + "/Isaac/Robots/Humanoid/humanoid_instanceable.usd",
+                    prim_path="/World/HumanoidRobot"
+                )
+
+        # Add ground plane
+        self._create_ground_plane()
+
+        # Add lighting environment
+        self._setup_lighting_environment()
+
+        # Add perception sensors for the humanoid
+        self._setup_perception_sensors()
+
+        # Add interactive objects for manipulation tasks
+        self._setup_interactive_objects()
+
+    def _create_ground_plane(self):
+        """Create a realistic ground plane with appropriate friction for humanoid locomotion"""
+        from omni.isaac.core.objects.ground_plane import GroundPlane
+
+        ground_plane = GroundPlane(
+            prim_path="/World/defaultGroundPlane",
+            name="default_ground_plane",
+            size=1500.0,  # 15 meter square
+            color=np.array([0.2, 0.2, 0.2])  # Dark gray
+        )
+
+    def _setup_lighting_environment(self):
+        """Setup realistic lighting for photorealistic rendering"""
+        from omni.isaac.core.utils.prims import create_prim
+        from omni.isaac.core.utils.stage import get_current_stage
+
+        # Create dome light for realistic environment lighting
+        create_prim(
+            prim_path="/World/Light/DomeLight",
+            prim_type="DomeLight",
+            attributes={
+                "color": (0.9, 0.9, 0.9),
+                "intensity": 3000.0,
+                "enableColorTemperature": True,
+                "colorTemperature": 6500  # Daylight
+            }
+        )
+
+        # Add directional key light
+        create_prim(
+            prim_path="/World/Light/KeyLight",
+            prim_type="DistantLight",
+            attributes={
+                "color": (0.95, 0.95, 0.9),
+                "intensity": 500.0,
+                "direction": (-1.0, -1.0, -1.0)
+            }
+        )
+
+    def _setup_perception_sensors(self):
+        """Setup perception sensors for the humanoid robot"""
+        from omni.isaac.sensor import Camera
+        import carb
+
+        # Add head-mounted RGB-D camera for the humanoid
+        self.head_camera = Camera(
+            prim_path="/World/HumanoidRobot/Head/Camera",
+            frequency=30,  # 30Hz capture rate
+            resolution=(1280, 720)  # HD resolution
+        )
+
+        # Configure camera for photorealistic output
+        self.head_camera.set_focal_length(24.0)  # mm
+        self.head_camera.set_horizontal_aperture(36.0)  # mm
+        self.head_camera.set_vertical_aperture(24.0)  # mm
+        self.head_camera.set_clipping_range(0.1, 100.0)  # meters
+
+        # Enable various sensor outputs
+        self.head_camera.add_raw_image_to_frame("rgb")
+        self.head_camera.add_ground_truth_to_frame("depth", "distance_to_image_plane")
+        self.head_camera.add_ground_truth_to_frame("semantic_segmentation")
+        self.head_camera.add_ground_truth_to_frame("instance_segmentation")
+
+    def _setup_interactive_objects(self):
+        """Setup interactive objects for humanoid manipulation tasks"""
+        from omni.isaac.core.objects import DynamicCuboid, DynamicSphere
+        from omni.isaac.core.materials import PhysicsMaterial
+
+        # Create a physics material for objects
+        object_material = PhysicsMaterial(
+            prim_path="/World/PhysicsMaterial/ObjectMaterial",
+            static_friction=0.5,
+            dynamic_friction=0.5,
+            restitution=0.1
+        )
+
+        # Add various objects for manipulation
+        for i in range(5):
+            # Create cubes at different positions
+            cube = DynamicCuboid(
+                prim_path=f"/World/Objects/Cube_{i}",
+                name=f"cube_{i}",
+                position=np.array([2.0 + i*0.3, -1.0 + i*0.2, 0.5]),
+                size=0.1,
+                color=np.random.rand(3),  # Random color
+                mass=0.5
+            )
+
+            # Create spheres
+            sphere = DynamicSphere(
+                prim_path=f"/World/Objects/Sphere_{i}",
+                name=f"sphere_{i}",
+                position=np.array([2.0 + i*0.3, 1.0 - i*0.2, 0.5]),
+                radius=0.05,
+                color=np.random.rand(3),  # Random color
+                mass=0.3
+            )
+
+    def run_simulation(self, num_steps=1000):
+        """Run the simulation for a specified number of steps"""
+        self.world.reset()
+
+        for step in range(num_steps):
+            # Step the simulation
+            self.world.step(render=True)
+
+            # Update simulation metrics
+            self.simulation_metrics['step_count'] += 1
+
+            # Optional: Apply humanoid control commands
+            if self.humanoid_robot:
+                self._apply_humanoid_control()
+
+            # Optional: Process perception data
+            self._process_perception_data()
+
+    def _apply_humanoid_control(self):
+        """Apply control commands to the humanoid robot"""
+        # This would interface with your humanoid controller
+        # For example, applying joint torques or positions
+        pass
+
+    def _process_perception_data(self):
+        """Process perception data from simulation sensors"""
+        if hasattr(self, 'head_camera'):
+            # Get latest RGB image
+            rgb_data = self.head_camera.get_rgb()
+
+            # Get depth data
+            depth_data = self.head_camera.get_depth()
+
+            # Get semantic segmentation
+            semantic_data = self.head_camera.get_semantic_segmentation()
+
+            # Process data for AI training or algorithm testing
+            pass
+
+    def close(self):
+        """Clean up simulation resources"""
+        self.world.clear()
+        self.world = None
+```
+
+## Photorealistic Rendering for Humanoid Perception
+
+Isaac Sim provides state-of-the-art photorealistic rendering capabilities essential for synthetic data generation and visual-inertial applications in humanoid robotics:
+
+### RTX Rendering Pipeline
+
+- **Global Illumination**: Accurate light transport simulation using NVIDIA RTX technology
+- **Subsurface Scattering**: Realistic rendering of skin, plastics, and other materials important for humanoid robots
+- **Volumetric Effects**: Fog, smoke, and atmospheric rendering for realistic environments
+- **Real-time Ray Tracing**: Hardware-accelerated rendering for interactive simulation
+- **Material Variations**: Support for complex PBR (Physically Based Rendering) materials
+
+### Advanced Camera Simulation for Humanoid Perception
+
+```python
+from omni.isaac.sensor import Camera
+from omni.isaac.core.utils.prims import get_prim_at_path
+import numpy as np
+
+class HumanoidPerceptionSystem:
+    def __init__(self, robot_prim_path="/World/HumanoidRobot"):
+        self.robot_prim_path = robot_prim_path
+        self.cameras = {}
+        self.setup_perception_suite()
+
+    def setup_perception_suite(self):
+        """Setup complete perception system for humanoid robot"""
+
+        # Head-mounted RGB-D camera for general vision
+        self.cameras['head_rgb'] = self._create_camera(
+            prim_path=f"{self.robot_prim_path}/Head/RGB_Camera",
+            position=np.array([0.1, 0.0, 0.05]),  # Slight offset from head center
+            resolution=(1280, 720),
+            fov=60.0
+        )
+
+        # Chest-mounted wide-angle camera for environment awareness
+        self.cameras['chest_wide'] = self._create_camera(
+            prim_path=f"{self.robot_prim_path}/Chest/Wide_Camera",
+            position=np.array([0.05, 0.0, 0.0]),
+            resolution=(1920, 1080),
+            fov=90.0
+        )
+
+        # Hand-mounted micro camera for manipulation tasks
+        self.cameras['left_hand'] = self._create_camera(
+            prim_path=f"{self.robot_prim_path}/LeftHand/Camera",
+            position=np.array([0.02, 0.0, 0.0]),  # On the palm
+            resolution=(640, 480),
+            fov=45.0
+        )
+
+        self.cameras['right_hand'] = self._create_camera(
+            prim_path=f"{self.robot_prim_path}/RightHand/Camera",
+            position=np.array([0.02, 0.0, 0.0]),  # On the palm
+            resolution=(640, 480),
+            fov=45.0
+        )
+
+        # Setup LIDAR sensor for 3D mapping
+        self._setup_lidar_sensor()
+
+    def _create_camera(self, prim_path, position, resolution, fov):
+        """Create a photorealistic camera with specified parameters"""
+        camera = Camera(
+            prim_path=prim_path,
+            position=position,
+            frequency=30,  # 30Hz
+            resolution=resolution
+        )
+
+        # Calculate focal length from FOV
+        focal_length = (resolution[0] / 2) / np.tan(np.radians(fov / 2))
+
+        camera.set_focal_length(focal_length)
+        camera.set_horizontal_aperture(resolution[0] / 1000.0)  # Convert pixels to mm
+        camera.set_vertical_aperture(resolution[1] / 1000.0)    # Convert pixels to mm
+        camera.set_clipping_range(0.05, 20.0)  # 5cm to 20m range
+
+        # Enable all sensor outputs
+        camera.add_raw_image_to_frame("rgb")
+        camera.add_ground_truth_to_frame("depth", "distance_to_image_plane")
+        camera.add_ground_truth_to_frame("semantic_segmentation")
+        camera.add_ground_truth_to_frame("instance_segmentation")
+        camera.add_ground_truth_to_frame("normal")
+        camera.add_ground_truth_to_frame("motion_vector")
+
+        return camera
+
+    def _setup_lidar_sensor(self):
+        """Setup LIDAR sensor for 3D environment mapping"""
+        from omni.isaac.sensor import RotatingLidarSensor
+
+        self.lidar = RotatingLidarSensor(
+            prim_path=f"{self.robot_prim_path}/Head/Lidar",
+            position=np.array([0.15, 0.0, 0.1]),  # Above head
+            rotation_rate=10.0,  # 10 rotations per second
+            yaw_range=(0, 360),
+            horizontal_resolution=0.25,  # 0.25 degree resolution
+            vertical_resolution=0.4,     # 0.4 degree vertical resolution
+            vertical_viz_enabled=False
+        )
+
+    def get_perception_data(self):
+        """Get all perception data from sensors"""
+        perception_data = {}
+
+        # Get data from all cameras
+        for name, camera in self.cameras.items():
+            perception_data[f'{name}_rgb'] = camera.get_rgb()
+            perception_data[f'{name}_depth'] = camera.get_depth()
+            perception_data[f'{name}_semantic'] = camera.get_semantic_segmentation()
+
+        # Get LIDAR data
+        perception_data['lidar_points'] = self.lidar.get_linear_depth_data()
+
+        return perception_data
+
+# Example usage
+perception_system = HumanoidPerceptionSystem()
+```
+
+## Synthetic Data Generation for Vision-Language-Action Models
+
+Isaac Sim excels at generating large-scale, diverse datasets for training vision-language-action models in humanoid robotics:
+
+### Advanced Synthetic Data Pipeline
+
+```python
+import omni.replicator.core as rep
+import omni.replicator.isaac as repa
+from omni.isaac.core.utils.stage import add_reference_to_stage
+import numpy as np
+
+class HumanoidSyntheticDataGenerator:
+    def __init__(self, output_dir="output/humanoid_synthetic_data"):
+        self.output_dir = output_dir
+        self.setup_replicator()
+
+    def setup_replicator(self):
+        """Setup the replicator framework for synthetic data generation"""
+        # Initialize replicator
+        rep.orchestrator.update_frame_rate(0)  # Unlimited frame rate
+
+    def create_manipulation_scenario(self):
+        """Create a scenario for generating manipulation training data"""
+
+        with rep.new_layer():
+            # Define the randomization domain
+            with rep.randomizer:
+
+                # Randomize humanoid robot pose and configuration
+                humanoid = rep.get.prim_at_path("/World/HumanoidRobot")
+                with humanoid:
+                    rep.modify.pose(
+                        position=rep.distribution.uniform((-2, -2, 0.85), (2, 2, 0.85)),
+                        rotation=rep.distribution.uniform((0, 0, 0), (0, 0, 360))
+                    )
+
+                # Randomize object positions and properties for manipulation
+                objects = rep.get.prim_at_path("/World/Objects/*")
+                with objects:
+                    rep.modify.pose(
+                        position=rep.distribution.uniform((-1.5, -1.5, 0.5), (1.5, 1.5, 1.5)),
+                        rotation=rep.distribution.uniform((0, 0, 0), (360, 360, 360))
+                    )
+
+                    # Randomize object materials and colors
+                    rep.randomizer.randomize_material(
+                        roughness=rep.distribution.uniform(0.1, 0.9),
+                        metallic=rep.distribution.uniform(0.0, 0.3),
+                        albedo=rep.distribution.uniform((0.1, 0.1, 0.1), (1.0, 1.0, 1.0))
+                    )
+
+                # Randomize environmental conditions
+                lights = rep.get.prim_at_path("/World/Light/*")
+                with lights:
+                    rep.randomizer.uniform_lights(
+                        color=rep.distribution.uniform((0.7, 0.7, 0.7), (1.0, 1.0, 1.0)),
+                        intensity=rep.distribution.normal(3000, 500)
+                    )
+
+                # Randomize camera properties for domain randomization
+                cameras = rep.get.prim_at_path("/World/HumanoidRobot/*/Camera*")
+                with cameras:
+                    rep.randomizer.randomize_sensor_properties(
+                        focal_length=rep.distribution.uniform(20.0, 35.0),
+                        sensor_tilt=rep.distribution.uniform(-0.05, 0.05),
+                        optical_distortion=rep.distribution.uniform(0.0, 0.05)
+                    )
+
+                # Randomize background environment
+                backgrounds = rep.get.prim_at_path("/World/Environment/*")
+                with backgrounds:
+                    rep.randomizer.randomize_environment(
+                        material=rep.distribution.choice([
+                            "wood_floor", "carpet", "tile", "concrete"
+                        ]),
+                        texture_scale=rep.distribution.uniform(0.8, 1.2)
+                    )
+
+        # Setup writers for different data types
+        self.setup_data_writers()
+
+    def setup_data_writers(self):
+        """Setup data writers for different output formats"""
+
+        # Basic instance data writer
+        instance_writer = rep.WriterRegistry.get("BasicInstanceDataWriter")
+        instance_writer.initialize(
+            output_dir=f"{self.output_dir}/instance_data",
+            rgb=True,
+            depth=True,
+            semantic_segmentation=True,
+            instance_segmentation=True
+        )
+        instance_writer.attach([rep.get.prim_at_path("/World/HumanoidRobot/Head/Camera")])
+
+        # Bounding box annotations
+        bbox_writer = rep.WriterRegistry.get("BoundingBox2DWriter")
+        bbox_writer.initialize(
+            output_dir=f"{self.output_dir}/bbox_annotations",
+            class_labels={
+                "humanoid": 0,
+                "object": 1,
+                "furniture": 2
+            }
+        )
+        bbox_writer.attach([rep.get.prim_at_path("/World/HumanoidRobot/Head/Camera")])
+
+        # 3D pose annotations
+        pose_writer = rep.WriterRegistry.get("Pose3DWriter")
+        pose_writer.initialize(
+            output_dir=f"{self.output_dir}/pose_annotations"
+        )
+        pose_writer.attach([rep.get.prim_at_path("/World/HumanoidRobot/Head/Camera")])
+
+    def generate_dataset(self, num_samples=10000, batch_size=32):
+        """Generate synthetic dataset with specified parameters"""
+
+        # Create the manipulation scenario
+        self.create_manipulation_scenario()
+
+        # Generate data in batches
+        for batch_idx in range(0, num_samples, batch_size):
+            # Randomize the scene
+            rep.randomizer.randomize()
+
+            # Write data for current configuration
+            rep.orchestrator.run()
+
+            # Progress tracking
+            if batch_idx % (batch_size * 10) == 0:
+                print(f"Generated {batch_idx}/{num_samples} samples")
+
+        print(f"Synthetic dataset generation complete. Output saved to: {self.output_dir}")
+
+# Example usage
+data_generator = HumanoidSyntheticDataGenerator()
+data_generator.generate_dataset(num_samples=5000, batch_size=32)
+```
+
+## Physics Simulation for Humanoid Dynamics
+
+Isaac Sim provides highly accurate physics simulation with GPU acceleration, crucial for realistic humanoid robot simulation:
+
+### Advanced Physics Configuration for Humanoid Robots
+
+```python
+import omni.physx as physx
+from omni.isaac.core.utils.prims import get_prim_at_path
+from omni.isaac.core.objects import DynamicCuboid, DynamicSphere
+import numpy as np
+
+class HumanoidPhysicsSystem:
+    def __init__(self):
+        self.configure_advanced_physics()
+
+    def configure_advanced_physics(self):
+        """Configure physics for realistic humanoid simulation"""
+
+        # Set gravity (Earth gravity)
+        physx.set_gravity((0, 0, -9.81))
+
+        # Configure solver settings for humanoid dynamics
+        physx.set_solver_type("TGS")  # TGS solver for better stability
+        physx.set_position_iteration_count(16)  # Higher for humanoid stability
+        physx.set_velocity_iteration_count(8)   # Higher for accurate contact
+        physx.set_projection_iteration_count(4) # For contact stability
+
+        # Enable GPU dynamics for complex humanoid models
+        physx.set_gpu_max_rigid_contact_count(2**16)  # 64K contacts
+        physx.set_gpu_max_rigid_patch_count(2**13)    # 8K patches
+        physx.set_gpu_max_deformable_contact_pairs(2**14)  # 16K pairs
+        physx.set_gpu_max_particles(2**20)  # 1M particles for fluid simulation
+
+        # Configure broadphase settings for large environments
+        physx.set_broadphase_type("MBP")  # Multi-box pruning
+        physx.set_broadphase_num_subdivisions(16)  # For large environments
+
+        # Enable stabilization for complex multi-body systems
+        physx.set_stabilization_threshold(0.01)
+        physx.set_gpu_max_soft_body_contacts(2**12)
+
+    def setup_humanoid_collision_properties(self, humanoid_prim_path="/World/HumanoidRobot"):
+        """Setup collision properties for humanoid robot"""
+
+        # Configure collision filtering for humanoid joints
+        # Each body part should have appropriate collision properties
+        body_parts = [
+            "pelvis", "torso", "head",
+            "left_upper_leg", "left_lower_leg", "left_foot",
+            "right_upper_leg", "right_lower_leg", "right_foot",
+            "left_upper_arm", "left_lower_arm", "left_hand",
+            "right_upper_arm", "right_lower_arm", "right_hand"
+        ]
+
+        for part in body_parts:
+            part_path = f"{humanoid_prim_path}/{part}"
+            part_prim = get_prim_at_path(part_path)
+
+            if part_prim:
+                # Configure collision properties based on body part
+                if "foot" in part:
+                    # Feet need high friction for stable walking
+                    self._set_collision_properties(
+                        part_prim,
+                        static_friction=0.8,
+                        dynamic_friction=0.6,
+                        restitution=0.1
+                    )
+                elif "hand" in part:
+                    # Hands need moderate friction for grasping
+                    self._set_collision_properties(
+                        part_prim,
+                        static_friction=0.5,
+                        dynamic_friction=0.4,
+                        restitution=0.1
+                    )
+                else:
+                    # Other parts have lower friction
+                    self._set_collision_properties(
+                        part_prim,
+                        static_friction=0.3,
+                        dynamic_friction=0.2,
+                        restitution=0.1
+                    )
+
+    def _set_collision_properties(self, prim, static_friction, dynamic_friction, restitution):
+        """Set collision properties for a prim"""
+        from pxr import PhysxSchema
+
+        # Get or create physics material
+        material_path = f"{prim.GetPath()}/physicsMaterial"
+        physx_material = PhysxSchema.PhysxMaterial.Define(prim.GetStage(), material_path)
+
+        physx_material.CreateStaticFrictionAttr().Set(static_friction)
+        physx_material.CreateDynamicFrictionAttr().Set(dynamic_friction)
+        physx_material.CreateRestitutionAttr().Set(restitution)
+
+    def setup_environment_physics(self):
+        """Setup physics properties for environment"""
+
+        # Create a physics material for the ground
+        ground_material = PhysxSchema.PhysxMaterial.Define(
+            get_current_stage(),
+            "/World/PhysicsMaterials/GroundMaterial"
+        )
+        ground_material.CreateStaticFrictionAttr().Set(0.8)
+        ground_material.CreateDynamicFrictionAttr().Set(0.7)
+        ground_material.CreateRestitutionAttr().Set(0.1)
+
+    def create_physics_objects(self):
+        """Create various physics objects for humanoid interaction"""
+
+        # Create deformable objects
+        self.create_soft_objects()
+
+        # Create rigid objects with different properties
+        self.create_rigid_objects()
+
+        # Create fluid simulation objects
+        self.create_fluid_containers()
+
+    def create_soft_objects(self):
+        """Create soft body objects for humanoid interaction"""
+        # Note: Soft body simulation requires additional setup in Isaac Sim
+        pass
+
+    def create_rigid_objects(self):
+        """Create rigid objects with realistic properties"""
+
+        # Create objects with different materials
+        objects_config = [
+            {"name": "wooden_box", "size": [0.2, 0.2, 0.2], "mass": 2.0, "friction": 0.4},
+            {"name": "metal_cylinder", "radius": 0.05, "height": 0.2, "mass": 5.0, "friction": 0.3},
+            {"name": "plastic_sphere", "radius": 0.075, "mass": 1.0, "friction": 0.5}
+        ]
+
+        for i, config in enumerate(objects_config):
+            if "size" in config:
+                # Create cuboid
+                obj = DynamicCuboid(
+                    prim_path=f"/World/Objects/{config['name']}_{i}",
+                    name=f"{config['name']}_{i}",
+                    position=np.array([1.0 + i*0.3, -0.5, 0.5]),
+                    size=config["size"],
+                    mass=config["mass"]
+                )
+            elif "radius" in config:
+                # Create sphere or cylinder (simplified as sphere here)
+                from omni.isaac.core.objects import DynamicSphere
+                obj = DynamicSphere(
+                    prim_path=f"/World/Objects/{config['name']}_{i}",
+                    name=f"{config['name']}_{i}",
+                    position=np.array([1.0 + i*0.3, -0.5, 0.5]),
+                    radius=config["radius"],
+                    mass=config["mass"]
+                )
+
+    def validate_physics_stability(self):
+        """Validate physics simulation stability for humanoid applications"""
+
+        # Check simulation parameters
+        settings = physx.get_simulation_information()
+
+        # Ensure proper timesteps for humanoid dynamics
+        if settings["physics_dt"] > 1.0/500:  # Should be at least 500Hz for humanoid
+            print("WARNING: Physics timestep too large for stable humanoid simulation")
+
+        # Check GPU dynamics configuration
+        if settings["use_gpu"] and settings["gpu_max_rigid_contact_count"] < 2**15:
+            print("WARNING: GPU contact count may be insufficient for complex humanoid interactions")
+
+        return True
+```
+
+## Isaac ROS Integration for Humanoid Control
+
+Isaac Sim provides seamless integration with ROS 2 through Isaac ROS, enabling distributed humanoid robot simulation:
+
+### Isaac ROS Bridge for Humanoid Systems
+
+```python
+# Complete Isaac ROS integration for humanoid robot simulation
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image, CameraInfo, JointState, PointCloud2
+from geometry_msgs.msg import Twist, PoseStamped
+from nav_msgs.msg import Odometry
+from control_msgs.msg import JointTrajectoryControllerState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from builtin_interfaces.msg import Duration
+from std_msgs.msg import Header
+import numpy as np
+import tf2_ros
+from tf2_ros import TransformBroadcaster
+from geometry_msgs.msg import TransformStamped
+
+class IsaacROSHumanoidBridge(Node):
+    def __init__(self):
+        super().__init__('isaac_ros_humanoid_bridge')
+
+        # Initialize ROS publishers for simulation data
+        self.joint_state_pub = self.create_publisher(JointState, '/joint_states', 10)
+        self.rgb_pub = self.create_publisher(Image, '/head_camera/rgb/image_raw', 10)
+        self.depth_pub = self.create_publisher(Image, '/head_camera/depth/image_raw', 10)
+        self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
+        self.imu_pub = self.create_publisher(Imu, '/imu/data', 10)
+
+        # Initialize ROS subscribers for commands
+        self.joint_traj_sub = self.create_subscription(
+            JointTrajectory,
+            '/joint_trajectory_controller/joint_trajectory',
+            self.joint_trajectory_callback,
+            10
+        )
+
+        self.cmd_vel_sub = self.create_subscription(
+            Twist,
+            '/cmd_vel',
+            self.cmd_vel_callback,
+            10
+        )
+
+        # Setup TF broadcaster
+        self.tf_broadcaster = TransformBroadcaster(self)
+
+        # Timer for publishing simulation data
+        self.pub_timer = self.create_timer(0.033, self.publish_simulation_data)  # ~30Hz
+
+        # Store humanoid state
+        self.humanoid_joint_positions = {}
+        self.humanoid_joint_velocities = {}
+        self.humanoid_joint_efforts = {}
+
+        # Store robot pose and velocity
+        self.robot_pose = np.array([0.0, 0.0, 0.0])  # x, y, theta
+        self.robot_twist = np.array([0.0, 0.0, 0.0])  # linear x, y, angular z
+
+    def joint_trajectory_callback(self, msg):
+        """Process joint trajectory commands from ROS"""
+
+        # Convert ROS trajectory to Isaac Sim commands
+        for point in msg.points:
+            # Apply joint positions to Isaac Sim humanoid
+            self._apply_joint_positions(point.positions, msg.joint_names)
+
+            # Apply joint velocities if provided
+            if len(point.velocities) > 0:
+                self._apply_joint_velocities(point.velocities, msg.joint_names)
+
+            # Apply joint efforts if provided
+            if len(point.efforts) > 0:
+                self._apply_joint_efforts(point.efforts, msg.joint_names)
+
+    def cmd_vel_callback(self, msg):
+        """Process velocity commands for base motion"""
+        # Convert differential drive or omni-directional commands
+        # to humanoid base motion
+        self._apply_base_velocity(msg.linear.x, msg.linear.y, msg.angular.z)
+
+    def _apply_joint_positions(self, positions, joint_names):
+        """Apply joint positions to Isaac Sim humanoid"""
+        # This would interface with the Isaac Sim humanoid
+        # In practice, you'd use Isaac Sim's Python API to set joint positions
+        for name, pos in zip(joint_names, positions):
+            self.humanoid_joint_positions[name] = pos
+
+    def _apply_joint_velocities(self, velocities, joint_names):
+        """Apply joint velocities to Isaac Sim humanoid"""
+        for name, vel in zip(joint_names, velocities):
+            self.humanoid_joint_velocities[name] = vel
+
+    def _apply_joint_efforts(self, efforts, joint_names):
+        """Apply joint efforts to Isaac Sim humanoid"""
+        for name, effort in zip(joint_names, efforts):
+            self.humanoid_joint_efforts[name] = effort
+
+    def _apply_base_velocity(self, linear_x, linear_y, angular_z):
+        """Apply base velocity to humanoid robot"""
+        # Convert to appropriate Isaac Sim command
+        # This would depend on your humanoid's base controller
+        pass
+
+    def publish_simulation_data(self):
+        """Publish simulation data to ROS topics"""
+
+        # Publish joint states
+        self._publish_joint_states()
+
+        # Publish camera data (would come from Isaac Sim cameras)
+        self._publish_camera_data()
+
+        # Publish odometry
+        self._publish_odometry()
+
+        # Publish IMU data
+        self._publish_imu_data()
+
+        # Publish transforms
+        self._publish_transforms()
+
+    def _publish_joint_states(self):
+        """Publish joint state information"""
+        msg = JointState()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'base_link'
+
+        # Get joint names and current values from Isaac Sim
+        # This is a simplified example - in practice you'd get this from Isaac Sim
+        joint_names = list(self.humanoid_joint_positions.keys())
+        joint_positions = list(self.humanoid_joint_positions.values())
+        joint_velocities = list(self.humanoid_joint_velocities.values())
+        joint_efforts = list(self.humanoid_joint_efforts.values())
+
+        msg.name = joint_names
+        msg.position = joint_positions
+        msg.velocity = joint_velocities
+        msg.effort = joint_efforts
+
+        self.joint_state_pub.publish(msg)
+
+    def _publish_camera_data(self):
+        """Publish camera data from Isaac Sim"""
+        # This would interface with Isaac Sim camera sensors
+        # In practice, you'd get image data from Isaac Sim cameras
+        pass
+
+    def _publish_odometry(self):
+        """Publish odometry data"""
+        msg = Odometry()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'odom'
+        msg.child_frame_id = 'base_link'
+
+        # Set pose (simplified)
+        msg.pose.pose.position.x = float(self.robot_pose[0])
+        msg.pose.pose.position.y = float(self.robot_pose[1])
+        msg.pose.pose.position.z = 0.0
+
+        # Convert theta to quaternion
+        from math import sin, cos
+        theta = self.robot_pose[2]
+        msg.pose.pose.orientation.z = sin(theta / 2.0)
+        msg.pose.pose.orientation.w = cos(theta / 2.0)
+
+        # Set twist
+        msg.twist.twist.linear.x = float(self.robot_twist[0])
+        msg.twist.twist.linear.y = float(self.robot_twist[1])
+        msg.twist.twist.angular.z = float(self.robot_twist[2])
+
+        self.odom_pub.publish(msg)
+
+    def _publish_imu_data(self):
+        """Publish IMU data from Isaac Sim"""
+        from sensor_msgs.msg import Imu
+        msg = Imu()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'imu_link'
+
+        # Set orientation (simplified)
+        msg.orientation.x = 0.0
+        msg.orientation.y = 0.0
+        msg.orientation.z = 0.0
+        msg.orientation.w = 1.0
+
+        # Set angular velocity and linear acceleration
+        # These would come from Isaac Sim IMU sensors
+        msg.angular_velocity.x = 0.0
+        msg.angular_velocity.y = 0.0
+        msg.angular_velocity.z = 0.0
+
+        msg.linear_acceleration.x = 0.0
+        msg.linear_acceleration.y = 0.0
+        msg.linear_acceleration.z = -9.81  # Gravity
+
+        self.imu_pub.publish(msg)
+
+    def _publish_transforms(self):
+        """Publish TF transforms"""
+        # Publish base link transform
+        t = TransformStamped()
+        t.header.stamp = self.get_clock().now().to_msg()
+        t.header.frame_id = 'odom'
+        t.child_frame_id = 'base_link'
+
+        t.transform.translation.x = float(self.robot_pose[0])
+        t.transform.translation.y = float(self.robot_pose[1])
+        t.transform.translation.z = 0.0
+
+        from math import sin, cos
+        theta = self.robot_pose[2]
+        t.transform.rotation.z = sin(theta / 2.0)
+        t.transform.rotation.w = cos(theta / 2.0)
+
+        self.tf_broadcaster.sendTransform(t)
+
+def main(args=None):
+    rclpy.init(args=args)
+
+    # Initialize Isaac Sim (this would be done separately)
+    # from omni.isaac.kit import SimulationApp
+    # simulation_app = SimulationApp({"headless": False})
+
+    # Create the bridge node
+    bridge = IsaacROSHumanoidBridge()
+
+    try:
+        rclpy.spin(bridge)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge.destroy_node()
+        rclpy.shutdown()
+        # simulation_app.close()  # Close Isaac Sim if used
+
+if __name__ == '__main__':
+    main()
+```
+
+## GPU Acceleration and Performance Optimization
+
+Isaac Sim leverages NVIDIA GPUs for acceleration across all simulation components, which is crucial for humanoid robotics applications:
+
+### Advanced GPU Configuration for Humanoid Simulation
+
+```python
+def configure_gpu_optimized_simulation():
+    """Configure Isaac Sim for optimal GPU performance with humanoid robots"""
+
+    # Import necessary modules
+    import omni
+    from omni.isaac.core import World
+    import carb
+
+    # Configure GPU settings through carb settings
+    settings = carb.settings.get_settings()
+
+    # Physics GPU settings
+    settings.set("/physics/gpu/enable", True)
+    settings.set("/physics/gpu/maxRigidContactCount", 2**16)  # 64K contacts
+    settings.set("/physics/gpu/maxRigidPatchCount", 2**13)    # 8K patches
+    settings.set("/physics/gpu/maxDeformableContactPairs", 2**14)  # 16K pairs
+    settings.set("/physics/gpu/maxParticles", 2**20)  # 1M particles
+
+    # Rendering GPU settings
+    settings.set("/renderer/aa", "FXAA")  # Anti-aliasing
+    settings.set("/renderer/complexity", 1.0)  # Rendering complexity
+    settings.set("/renderer/mipmapBias", -1.0)  # Texture quality
+    settings.set("/renderer/ao/resolution", 512)  # Ambient occlusion resolution
+
+    # USD stage settings for performance
+    settings.set("/rtx/sceneDb/enableSceneGraphInstancing", True)
+    settings.set("/rtx/sceneDb/enableLightLinking", False)  # Disable if not needed
+    settings.set("/rtx/sceneDb/enableTextureStreaming", True)
+
+    # RTX rendering settings
+    settings.set("/rtx/ambientOcclusion/enabled", True)
+    settings.set("/rtx/dlss/enabled", True)  # If available
+    settings.set("/rtx/upscaling/enabled", True)
+
+    return settings
+
+class HumanoidSimulationOptimizer:
+    def __init__(self):
+        self.gpu_config = self._analyze_gpu_capabilities()
+        self.performance_metrics = {}
+
+    def _analyze_gpu_capabilities(self):
+        """Analyze available GPU capabilities for optimal configuration"""
+        import subprocess
+        import json
+
+        try:
+            # Get GPU information
+            result = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name,memory.total,memory.free",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True
+            )
+
+            gpu_info = result.stdout.strip().split(', ')
+            gpu_name = gpu_info[0]
+            total_memory = int(gpu_info[1])
+            free_memory = int(gpu_info[2])
+
+            return {
+                'gpu_name': gpu_name,
+                'total_memory_mb': total_memory,
+                'available_memory_mb': free_memory,
+                'supports_rt_cores': 'RTX' in gpu_name,
+                'supports_tensor_cores': True  # Most modern NVIDIA GPUs support this
+            }
+        except:
+            # Fallback configuration
+            return {
+                'gpu_name': 'Unknown',
+                'total_memory_mb': 8192,
+                'available_memory_mb': 4096,
+                'supports_rt_cores': False,
+                'supports_tensor_cores': False
+            }
+
+    def configure_simulation_for_gpu(self, world_config):
+        """Configure simulation parameters based on GPU capabilities"""
+
+        config = world_config.copy()
+
+        # Adjust physics parameters based on GPU memory
+        if self.gpu_config['available_memory_mb'] >= 16000:  # 16GB+
+            config['max_contacts'] = 2**17  # 128K contacts
+            config['max_patches'] = 2**14   # 16K patches
+            config['physics_dt'] = 1.0/1000.0  # 1kHz for maximum accuracy
+        elif self.gpu_config['available_memory_mb'] >= 8000:  # 8GB+
+            config['max_contacts'] = 2**16  # 64K contacts
+            config['max_patches'] = 2**13   # 8K patches
+            config['physics_dt'] = 1.0/500.0   # 500Hz
+        else:  # Less than 8GB
+            config['max_contacts'] = 2**15  # 32K contacts
+            config['max_patches'] = 2**12   # 4K patches
+            config['physics_dt'] = 1.0/250.0   # 250Hz
+
+        # Adjust rendering based on RT core availability
+        if self.gpu_config['supports_rt_cores']:
+            config['enable_ray_tracing'] = True
+            config['max_bounces'] = 8
+        else:
+            config['enable_ray_tracing'] = False
+            config['max_bounces'] = 2
+
+        # Adjust simulation complexity based on tensor core availability
+        if self.gpu_config['supports_tensor_cores']:
+            config['enable_ai_features'] = True
+            config['max_point_clouds'] = 2**20  # 1M points
+        else:
+            config['enable_ai_features'] = False
+            config['max_point_clouds'] = 2**18  # 256K points
+
+        return config
+
+    def optimize_for_humanoid_complexity(self, num_joints, num_colliders, environment_complexity):
+        """Optimize simulation based on humanoid robot complexity"""
+
+        # Calculate complexity factors
+        joint_factor = min(num_joints / 20, 3.0)  # Humanoids typically have 20-60 DOF
+        collider_factor = min(num_colliders / 50, 2.0)  # Estimate based on colliders
+        env_factor = min(environment_complexity / 5.0, 2.0)  # 1.0 = medium complexity
+
+        # Adjust simulation parameters
+        complexity_factor = joint_factor * collider_factor * env_factor
+
+        # Reduce physics substeps for complex robots to maintain performance
+        base_substeps = 8
+        adjusted_substeps = max(2, int(base_substeps / complexity_factor))
+
+        # Adjust rendering quality based on complexity
+        if complexity_factor > 2.0:
+            # High complexity - reduce rendering quality
+            rendering_quality = 0.5
+        elif complexity_factor > 1.5:
+            # Medium complexity - medium rendering quality
+            rendering_quality = 0.7
+        else:
+            # Low complexity - high rendering quality
+            rendering_quality = 1.0
+
+        return {
+            'position_iterations': adjusted_substeps,
+            'velocity_iterations': max(1, adjusted_substeps // 2),
+            'rendering_quality': rendering_quality,
+            'complexity_factor': complexity_factor
+        }
+
+    def monitor_performance(self, world):
+        """Monitor simulation performance and adjust parameters"""
+
+        # Get performance metrics
+        physics_time = world.get_physics_dt()
+        rendering_time = world.get_rendering_dt()
+        current_rtf = world.get_realtime_rate()
+
+        # Calculate performance metrics
+        self.performance_metrics = {
+            'real_time_factor': current_rtf,
+            'physics_timestep': physics_time,
+            'rendering_timestep': rendering_time,
+            'estimated_fps': 1.0 / rendering_time if rendering_time > 0 else 0,
+            'stability_score': min(current_rtf * 10, 10.0)  # 0-10 scale
+        }
+
+        # Adjust parameters if performance is poor
+        if current_rtf < 0.5:  # Simulation is running slowly
+            # Reduce rendering quality or physics accuracy
+            print(f"Performance warning: RTF = {current_rtf:.2f}, optimizing...")
+            self._adjust_for_performance()
+
+    def _adjust_for_performance(self):
+        """Adjust simulation parameters to improve performance"""
+        import omni
+        settings = carb.settings.get_settings()
+
+        # Reduce rendering quality
+        current_complexity = settings.get("/renderer/complexity")
+        new_complexity = max(0.5, current_complexity * 0.8)
+        settings.set("/renderer/complexity", new_complexity)
+
+        # Reduce physics accuracy slightly
+        # This would be done through physics settings in a real implementation
+
+# Example usage
+optimizer = HumanoidSimulationOptimizer()
+sim_config = {
+    'physics_dt': 1.0/400.0,
+    'rendering_dt': 1.0/60.0,
+    'stage_units_in_meters': 1.0
+}
+
+optimized_config = optimizer.configure_simulation_for_gpu(sim_config)
+print(f"Optimized config: {optimized_config}")
+
+# Optimize for specific humanoid
+humanoid_optimizations = optimizer.optimize_for_humanoid_complexity(
+    num_joints=32,  # Example humanoid with 32 DOF
+    num_colliders=60,  # Example number of collision primitives
+    environment_complexity=7.0  # Complex environment
+)
+print(f"Humanoid optimizations: {humanoid_optimizations}")
+```
+
+## Domain Randomization for Sim-to-Real Transfer
+
+Isaac Sim provides extensive domain randomization capabilities crucial for effective sim-to-real transfer in humanoid robotics:
+
+### Advanced Domain Randomization Pipeline
+
+```python
+import omni.replicator.core as rep
+import omni.replicator.isaac as repa
+import numpy as np
+
+class HumanoidDomainRandomization:
+    def __init__(self):
+        self.randomization_scenarios = []
+        self.setup_domain_randomization()
+
+    def setup_domain_randomization(self):
+        """Setup comprehensive domain randomization for humanoid robots"""
+
+        # Define randomization scenarios
+        self.randomization_scenarios = [
+            self._create_lighting_randomization,
+            self._create_material_randomization,
+            self._create_dynamics_randomization,
+            self._create_sensor_randomization,
+            self._create_environment_randomization
+        ]
+
+    def _create_lighting_randomization(self):
+        """Create lighting domain randomization"""
+        with rep.randomizer:
+            # Randomize all lights in the scene
+            lights = rep.get.prim_at_path("/World/Light/*")
+
+            with lights:
+                # Randomize light colors (temperature variations)
+                rep.randomizer.uniform_lights(
+                    color=rep.distribution.uniform((0.8, 0.8, 0.7), (1.0, 1.0, 1.0)),  # Warm to neutral
+                    intensity=rep.distribution.normal(3000, 1000)  # Natural variation
+                )
+
+                # Randomize light positions for dynamic shadows
+                rep.modify.pose(
+                    position=rep.distribution.uniform((-5, -5, 3), (5, 5, 8))
+                )
+
+        return "lighting_randomization"
+
+    def _create_material_randomization(self):
+        """Create material domain randomization"""
+        with rep.randomizer:
+            # Randomize floor materials
+            floor_materials = rep.get.prim_at_path("/World/ground_plane_*")
+
+            with floor_materials:
+                rep.randomizer.randomize_material(
+                    roughness=rep.distribution.uniform(0.1, 0.9),
+                    metallic=rep.distribution.uniform(0.0, 0.1),
+                    albedo=rep.distribution.uniform((0.1, 0.1, 0.1), (0.9, 0.9, 0.9)),
+                    specular=rep.distribution.uniform(0.1, 0.3)
+                )
+
+            # Randomize object materials
+            object_materials = rep.get.prim_at_path("/World/Objects/*")
+
+            with object_materials:
+                rep.randomizer.randomize_material(
+                    roughness=rep.distribution.uniform(0.2, 0.8),
+                    metallic=rep.distribution.uniform(0.0, 0.5),
+                    albedo=rep.distribution.uniform((0.2, 0.2, 0.2), (1.0, 1.0, 1.0)),
+                    normal_map_scale=rep.distribution.uniform(0.0, 0.5)
+                )
+
+        return "material_randomization"
+
+    def _create_dynamics_randomization(self):
+        """Create dynamics domain randomization for physics parameters"""
+        with rep.randomizer:
+            # Randomize robot dynamics parameters
+            robot_parts = rep.get.prim_at_path("/World/HumanoidRobot/*")
+
+            with robot_parts:
+                # Randomize friction coefficients
+                rep.randomizer.randomize_rigid_body_properties(
+                    linear_damping=rep.distribution.uniform(0.01, 0.1),
+                    angular_damping=rep.distribution.uniform(0.01, 0.1),
+                    max_depenetration_velocity=rep.distribution.uniform(1.0, 10.0)
+                )
+
+            # Randomize gravity slightly
+            rep.physics.set_gravity(
+                gravity=rep.distribution.uniform((0, 0, -9.9), (0, 0, -9.7))
+            )
+
+        return "dynamics_randomization"
+
+    def _create_sensor_randomization(self):
+        """Create sensor domain randomization"""
+        with rep.randomizer:
+            # Randomize camera properties
+            cameras = rep.get.prim_at_path("/World/HumanoidRobot/*/Camera*")
+
+            with cameras:
+                rep.randomizer.randomize_sensor_properties(
+                    focal_length=rep.distribution.uniform(20.0, 35.0),
+                    sensor_tilt=rep.distribution.uniform(-0.1, 0.1),
+                    optical_distortion=rep.distribution.uniform(0.0, 0.1),
+                    noise_mean=rep.distribution.uniform(-0.01, 0.01),
+                    noise_std=rep.distribution.uniform(0.001, 0.01)
+                )
+
+        return "sensor_randomization"
+
+    def _create_environment_randomization(self):
+        """Create environment domain randomization"""
+        with rep.randomizer:
+            # Randomize environment objects
+            env_objects = rep.get.prim_at_path("/World/Environment/*")
+
+            with env_objects:
+                rep.modify.pose(
+                    position=rep.distribution.uniform((-10, -10, 0), (10, 10, 2)),
+                    rotation=rep.distribution.uniform((0, 0, 0), (0, 0, 360))
+                )
+
+                # Randomize object scales
+                rep.randomizer.randomize_properties(
+                    scale=rep.distribution.uniform((0.8, 0.8, 0.8), (1.2, 1.2, 1.2))
+                )
+
+        return "environment_randomization"
+
+    def apply_randomization_sequence(self, sequence_name="complete_randomization"):
+        """Apply a sequence of randomizations"""
+
+        randomization_sequence = {
+            "complete_randomization": [
+                "lighting_randomization",
+                "material_randomization",
+                "dynamics_randomization",
+                "sensor_randomization",
+                "environment_randomization"
+            ],
+            "minimal_randomization": [
+                "lighting_randomization",
+                "material_randomization"
+            ],
+            "high_randomization": [
+                "lighting_randomization",
+                "material_randomization",
+                "dynamics_randomization",
+                "sensor_randomization",
+                "environment_randomization",
+                "lighting_randomization",  # Apply lighting again for more variation
+                "dynamics_randomization"   # Apply dynamics again
+            ]
+        }
+
+        sequence = randomization_sequence.get(sequence_name,
+                                           randomization_sequence["complete_randomization"])
+
+        applied_randomizations = []
+
+        for randomization_name in sequence:
+            # Find and apply the appropriate randomization function
+            if randomization_name == "lighting_randomization":
+                result = self._create_lighting_randomization()
+            elif randomization_name == "material_randomization":
+                result = self._create_material_randomization()
+            elif randomization_name == "dynamics_randomization":
+                result = self._create_dynamics_randomization()
+            elif randomization_name == "sensor_randomization":
+                result = self._create_sensor_randomization()
+            elif randomization_name == "environment_randomization":
+                result = self._create_environment_randomization()
+            else:
+                print(f"Unknown randomization: {randomization_name}")
+                continue
+
+            applied_randomizations.append(result)
+
+        return applied_randomizations
+
+    def setup_curriculum_learning_randomization(self):
+        """Setup curriculum learning with increasing randomization"""
+
+        # Define curriculum stages
+        curriculum_stages = [
+            {
+                "name": "stage_1_basic",
+                "randomization_level": 0.1,  # Low randomization
+                "episodes": 1000,
+                "description": "Basic environment with minimal randomization"
+            },
+            {
+                "name": "stage_2_moderate",
+                "randomization_level": 0.5,  # Moderate randomization
+                "episodes": 2000,
+                "description": "Moderate environmental and lighting variations"
+            },
+            {
+                "name": "stage_3_advanced",
+                "randomization_level": 0.8,  # High randomization
+                "episodes": 3000,
+                "description": "High variation in materials, lighting, and dynamics"
+            },
+            {
+                "name": "stage_4_realistic",
+                "randomization_level": 1.0,  # Maximum randomization
+                "episodes": 5000,
+                "description": "Full domain randomization approaching real-world variation"
+            }
+        ]
+
+        return curriculum_stages
+
+    def generate_randomization_report(self):
+        """Generate a report on randomization parameters"""
+
+        report = {
+            "domain_randomization_summary": {
+                "total_scenarios": len(self.randomization_scenarios),
+                "applied_randomizations": [
+                    "lighting", "materials", "dynamics", "sensors", "environment"
+                ],
+                "recommended_for": "sim-to-real transfer in humanoid robotics",
+                "key_benefits": [
+                    "Improved robustness to real-world variations",
+                    "Reduced sim-to-real gap",
+                    "Enhanced generalization capabilities"
+                ]
+            },
+            "implementation_notes": {
+                "balance_randomization": "Too much randomization can hinder learning",
+                "validation_required": "Always validate on real hardware",
+                "curriculum_approach": "Gradually increase randomization complexity"
+            }
+        }
+
+        return report
+
+# Example usage
+domain_rand = HumanoidDomainRandomization()
+
+# Apply complete randomization
+applied = domain_rand.apply_randomization_sequence("complete_randomization")
+print(f"Applied randomizations: {applied}")
+
+# Get curriculum learning setup
+curriculum = domain_rand.setup_curriculum_learning_randomization()
+print(f"Curriculum stages: {[stage['name'] for stage in curriculum]}")
+
+# Generate report
+report = domain_rand.generate_randomization_report()
+print(f"Randomization report: {report['domain_randomization_summary']}")
+```
+
+## Best Practices for Humanoid Robotics Simulation
+
+1. **Hardware Requirements**: Ensure sufficient GPU memory (16GB+ recommended) and compute capability (RTX 3080 or better) for complex humanoid simulation
+
+2. **Physics Timesteps**: Use 500Hz+ physics timesteps for stable humanoid dynamics with many degrees of freedom
+
+3. **Validation**: Regularly validate simulation results against real-world data using system identification techniques
+
+4. **Synthetic Data Quality**: Use comprehensive domain randomization covering lighting, materials, dynamics, and sensor variations
+
+5. **Integration**: Leverage Isaac ROS for seamless ROS 2 integration with real humanoid robots
+
+6. **Performance Monitoring**: Continuously monitor real-time factor (RTF) to ensure interactive simulation speeds
+
+7. **Modular Design**: Structure simulation environments in modular components for easy modification and testing
+
+8. **Safety Considerations**: Implement virtual safety systems that mirror real-world safety requirements
+
+## References
+
+1. Makadia, A., et al. (2022). NVIDIA Isaac Sim: A Simulation Engine for Robotic Manipulation Research. arXiv preprint arXiv:2209.05454.
+
+2. Joshi, V., et al. (2023). Isaac Gym: High Performance GPU Based Physics Simulation For Robot Learning. Conference on Robot Learning.
+
+3. James, S., et al. (2022). Transferring Deep Reinforcement Learning with NVIDIA Isaac Sim. IEEE Robotics and Automation Letters.
+
+4. Sadeghi, F., & Levine, S. (2017). CAD2RL: Real single-image flight without a single real image. Conference on Robot Learning.
+
+5. Peng, X. B., et al. (2018). Sim-to-real transfer of robotic control with dynamics randomization. International Conference on Robotics and Automation.
+
+6. Tobin, J., et al. (2017). Domain randomization for transferring deep neural networks from simulation to the real world. International Conference on Intelligent Robots and Systems.

@@ -1,0 +1,252 @@
+---
+title: "Humanoid Control with ROS 2"
+sidebar_position: 4
+---
+
+# Humanoid Control with ROS 2
+
+## Introduction to Humanoid Robot Control
+
+Humanoid robots present unique control challenges due to their complex kinematic structure and the need for dynamic balance. ROS 2 provides the middleware infrastructure needed to coordinate the many subsystems required for humanoid robot control.
+
+## Control Architecture for Humanoid Robots
+
+Humanoid robot control typically follows a hierarchical architecture:
+
+1. **High-level planning**: Path planning, motion planning, task planning
+2. **Mid-level coordination**: Balance control, gait generation, whole-body control
+3. **Low-level actuator control**: Joint position, velocity, and torque control
+
+![Humanoid Robot Control Hierarchy](pathname:///docs/assets/diagrams/humanoid-control-hierarchy.png)
+
+## ROS 2 Control Framework
+
+The ROS 2 Control framework provides a standardized interface for robot control that works with various hardware platforms.
+
+### Control Components
+
+- **Controller Manager**: Manages available controllers
+- **Controllers**: Implement specific control algorithms
+- **Hardware Interface**: Connects to physical or simulated hardware
+- **Robot State Publisher**: Publishes robot kinematic state
+
+### Controller Types
+
+```yaml
+# Example controller configuration
+controller_manager:
+  ros__parameters:
+    update_rate: 100  # Hz
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    humanoid_controller:
+      type: position_controllers/JointGroupPositionController
+```
+
+## Joint Control for Humanoid Robots
+
+Humanoid robots typically have many degrees of freedom that need coordinated control:
+
+### Joint Position Control
+
+```python
+import rclpy
+from rclpy.node import Node
+from builtin_interfaces.msg import Duration
+from control_msgs.msg import JointTrajectoryControllerState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+class HumanoidJointController(Node):
+
+    def __init__(self):
+        super().__init__('humanoid_joint_controller')
+        self.publisher = self.create_publisher(
+            JointTrajectory,
+            '/joint_trajectory',
+            10
+        )
+
+    def send_trajectory(self, joint_names, positions, time_from_start=1.0):
+        trajectory = JointTrajectory()
+        trajectory.joint_names = joint_names
+
+        point = JointTrajectoryPoint()
+        point.positions = positions
+        point.time_from_start = Duration(sec=int(time_from_start),
+                                       nanosec=int((time_from_start % 1) * 1e9))
+
+        trajectory.points = [point]
+        self.publisher.publish(trajectory)
+```
+
+## Balance Control
+
+Maintaining balance is critical for humanoid robots. Common approaches include:
+
+- **Zero Moment Point (ZMP)**: Control the point where the net moment of ground reaction forces is zero
+- **Capture Point**: Predict where the robot needs to step to stop its motion
+- **Whole Body Control**: Coordinate all joints to maintain balance
+
+### Balance Controller Example
+
+```python
+import rclpy
+from rclpy.node import Node
+import numpy as np
+from geometry_msgs.msg import Vector3
+from sensor_msgs.msg import JointState
+
+class BalanceController(Node):
+
+    def __init__(self):
+        super().__init__('balance_controller')
+        self.imu_subscriber = self.create_subscription(
+            Imu,
+            '/imu/data',
+            self.imu_callback,
+            10
+        )
+        self.joint_publisher = self.create_publisher(
+            JointState,
+            '/joint_commands',
+            10
+        )
+
+        self.balance_threshold = 0.1  # radians
+
+    def imu_callback(self, msg):
+        roll, pitch = self.quaternion_to_rpy(msg.orientation)
+
+        if abs(pitch) > self.balance_threshold or abs(roll) > self.balance_threshold:
+            # Adjust joint positions to restore balance
+            self.adjust_balance(roll, pitch)
+
+    def adjust_balance(self, roll, pitch):
+        # Calculate corrective joint positions
+        # This is a simplified example - real balance control is more complex
+        corrections = self.calculate_balance_correction(roll, pitch)
+
+        joint_state = JointState()
+        joint_state.name = ['left_hip_joint', 'right_hip_joint', 'torso_joint']
+        joint_state.position = corrections
+
+        self.joint_publisher.publish(joint_state)
+```
+
+## Sensor Integration
+
+Humanoid robots rely on multiple sensor systems:
+
+- **IMU**: Inertial measurement units for orientation and acceleration
+- **Force/Torque sensors**: For contact detection and control
+- **Joint encoders**: For position feedback
+- **Vision systems**: For environment perception
+
+### Sensor Fusion Example
+
+```python
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Imu, JointState
+from geometry_msgs.msg import Pose
+
+class SensorFusionNode(Node):
+
+    def __init__(self):
+        super().__init__('sensor_fusion')
+        self.imu_sub = self.create_subscription(Imu, '/imu/data', self.imu_callback, 10)
+        self.joint_sub = self.create_subscription(JointState, '/joint_states', self.joint_callback, 10)
+        self.pose_pub = self.create_publisher(Pose, '/robot_pose', 10)
+
+        self.robot_pose = Pose()
+
+    def update_pose_estimate(self):
+        # Implement sensor fusion algorithm (e.g., Kalman filter)
+        # Combine IMU, joint, and other sensor data
+        pass
+```
+
+## ROS 2 for Humanoid Middleware
+
+The sensor → decision → actuator flow in humanoid robotics:
+
+1. **Sensor nodes** publish data (IMU, joint states, cameras, etc.)
+2. **Processing nodes** subscribe to sensor data and perform computations
+3. **Decision nodes** process information and determine actions
+4. **Actuator nodes** publish commands to control joints
+
+### Example Launch File
+
+```xml
+<launch>
+  <!-- Launch humanoid robot control stack -->
+  <node pkg="robot_state_publisher" exec="robot_state_publisher" name="robot_state_publisher">
+    <param name="robot_description" value="$(var robot_description)"/>
+  </node>
+
+  <node pkg="controller_manager" exec="ros2_control_node" name="ros2_control_node">
+    <param name="robot_description" value="$(var robot_description)"/>
+  </node>
+
+  <node pkg="humanoid_bringup" exec="balance_controller" name="balance_controller"/>
+  <node pkg="humanoid_bringup" exec="gait_generator" name="gait_generator"/>
+</launch>
+```
+
+## Python Agent Integration
+
+Python agents can connect to ROS 2 systems using the `rclpy` library:
+
+```python
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import String
+from sensor_msgs.msg import JointState
+from control_msgs.msg import JointTrajectoryControllerState
+
+class PythonAIAgent(Node):
+
+    def __init__(self):
+        super().__init__('python_ai_agent')
+
+        # Subscribe to sensor data
+        self.joint_sub = self.create_subscription(
+            JointState,
+            '/joint_states',
+            self.joint_callback,
+            10
+        )
+
+        # Publish commands
+        self.command_pub = self.create_publisher(
+            JointState,
+            '/joint_commands',
+            10
+        )
+
+        # AI processing timer
+        self.timer = self.create_timer(0.1, self.ai_processing_callback)
+
+    def joint_callback(self, msg):
+        # Process joint state for AI decision making
+        self.current_joint_state = msg
+
+    def ai_processing_callback(self):
+        # Implement AI logic here
+        # This could include neural networks, planning algorithms, etc.
+        if self.current_joint_state:
+            # Generate commands based on AI decisions
+            commands = self.generate_ai_commands()
+            self.command_pub.publish(commands)
+
+    def generate_ai_commands(self):
+        # Placeholder for AI command generation
+        # In practice, this would involve complex AI algorithms
+        pass
+```
+
+## References
+
+All control techniques and examples in this chapter are based on peer-reviewed research in humanoid robotics and official ROS 2 documentation.

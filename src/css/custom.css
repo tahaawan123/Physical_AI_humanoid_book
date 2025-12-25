@@ -1,0 +1,494 @@
+/**
+ * Copyright (c) 2025 Physical AI & Humanoid Robotics Book
+ * Custom CSS for enhanced UI
+ */
+
+/* Premium color scheme */
+:root {
+  --primary-dark-blue: #001F3F;
+  --primary-teal: #00BFFF;
+  --primary-teal-dark: #009ACD;
+  --primary-teal-light: #80DFFF;
+  --secondary-dark: #003366;
+  --text-light: #ffffff;
+  --text-dark: #333333;
+  --background-light: #f8f9fa;
+  --card-background: #ffffff;
+  --shadow-color: rgba(0, 31, 63, 0.1);
+  --card-hover-transform: translateY(-8px);
+  --card-hover-shadow: 0 14px 28px var(--shadow-color);
+  --button-gradient-start: var(--primary-dark-blue);
+  --button-gradient-end: var(--primary-teal);
+  --button-hover-gradient-start: var(--secondary-dark);
+  --button-hover-gradient-end: var(--primary-teal-dark);
+}
+
+/* Dark mode variables */
+[data-theme='dark'] {
+  --text-light: #ffffff;
+  --text-dark: #e0e0e0;
+  --background-light: #121826;
+  --card-background: #1a202c;
+  --shadow-color: rgba(0, 0, 0, 0.3);
+  --primary-dark-blue: #1a365d;
+  --primary-teal: #00c3ff;
+  --primary-teal-dark: #00a8e8;
+  --primary-teal-light: #4dd0e1;
+  --secondary-dark: #142d4c;
+  --button-gradient-start: var(--primary-dark-blue);
+  --button-gradient-end: var(--primary-teal);
+  --button-hover-gradient-start: var(--secondary-dark);
+  --button-hover-gradient-end: var(--primary-teal-dark);
+}
+
+/* Header and Navigation */
+.navbar {
+  background: linear-gradient(135deg, var(--primary-dark-blue) 0%, var(--secondary-dark) 100%);
+  box-shadow: 0 4px 12px var(--shadow-color);
+}
+
+.navbar__title {
+  color: var(--text-light);
+  font-weight: 600;
+}
+
+.navbar__link {
+  color: var(--text-light) !important;
+}
+
+.navbar__link:hover {
+  color: var(--primary-teal) !important;
+}
+
+/* Hero section styling */
+.hero {
+  background: linear-gradient(135deg, var(--primary-dark-blue) 0%, var(--secondary-dark) 100%);
+  color: var(--text-light);
+  padding: 4rem 0;
+  text-align: center;
+  background-image: url('https://images.fineartamerica.com/images/artworkimages/mediumlarge/2/17-futuristic-humanoid-robot-kateryna-konscience-photo-library.jpg');
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: overlay;
+  position: relative;
+}
+
+.hero::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(135deg, var(--primary-dark-blue) 0%, var(--secondary-dark) 100%);
+  opacity: 0.9;
+  z-index: 1;
+}
+
+.hero > .container {
+  position: relative;
+  z-index: 2;
+}
+
+.hero__title {
+  font-size: 3rem;
+  margin-bottom: 1rem;
+  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+  color: var(--text-light);
+}
+
+.hero__subtitle {
+  font-size: 1.5rem;
+  opacity: 0.9;
+  color: var(--text-light);
+}
+
+/* Module cards container */
+.features {
+  padding: 4rem 0;
+  background-color: var(--background-light);
+}
+
+.features .container {
+  max-width: 1400px;
+}
+
+/* Card styling */
+.card {
+  border: none;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: all 0.3s ease;
+  box-shadow: 0 6px 16px var(--shadow-color);
+  height: 100%;
+  background: var(--card-background);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 350px;
+}
+
+.card:hover {
+  transform: var(--card-hover-transform);
+  box-shadow: var(--card-hover-shadow);
+}
+
+.card__header {
+  text-align: center;
+  padding: 1.5rem 1rem 0.5rem;
+  border-bottom: 1px solid rgba(0, 31, 63, 0.1);
+}
+
+.card__header h3 {
+  margin: 0;
+  color: var(--primary-teal);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.card__header small {
+  color: #666;
+  display: block;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+[data-theme='dark'] .card__header small {
+  color: #aaa;
+}
+
+.card__body {
+  flex: 1;
+  padding: 1rem;
+}
+
+.card__body p {
+  margin-bottom: 1rem;
+}
+
+.card__body ul {
+  margin-bottom: 0;
+  padding-left: 1.2rem;
+}
+
+.card__body li {
+  margin-bottom: 0.3rem;
+}
+
+.card__footer {
+  padding: 1rem;
+  text-align: center;
+}
+
+/* Button styling */
+.button {
+  background: linear-gradient(135deg, var(--button-gradient-start) 0%, var(--button-gradient-end) 100%);
+  border: none;
+  color: var(--text-light);
+  padding: 0.75rem 1.5rem;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: all 0.3s ease;
+  text-decoration: none;
+  display: inline-block;
+  text-align: center;
+}
+
+.button:hover {
+  background: linear-gradient(135deg, var(--button-hover-gradient-start) 0%, var(--button-hover-gradient-end) 100%);
+  color: var(--text-light);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 12px var(--shadow-color);
+  text-decoration: none;
+}
+
+/* Footer styling */
+.footer {
+  background: linear-gradient(135deg, var(--primary-dark-blue) 0%, var(--secondary-dark) 100%);
+  color: var(--text-light);
+  padding: 2rem 0 1rem;
+}
+
+.footer__title {
+  color: var(--text-light);
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.footer__link-item {
+  color: var(--primary-teal-light) !important;
+  transition: color 0.3s ease;
+}
+
+.footer__link-item:hover {
+  color: var(--text-light) !important;
+}
+
+/* Footer links container */
+.footer__links {
+  margin-bottom: 1.5rem;
+}
+
+.footer__col {
+  margin-bottom: 1.5rem;
+}
+
+@media (min-width: 996px) {
+  .footer__col {
+    margin-bottom: 0;
+  }
+}
+
+/* Footer copyright */
+.footer__copyright {
+  padding-top: 1rem;
+  margin-top: 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* GitHub link styling in header */
+.header-github-link::before {
+  content: '';
+  width: 24px;
+  height: 24px;
+  display: flex;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z'/%3E%3C/svg%3E") no-repeat;
+}
+
+.navbar__item {
+  display: flex;
+  align-items: center;
+}
+
+.navbar__item .header-github-link {
+  display: flex;
+  align-items: center;
+}
+
+/* Footer robot icon */
+.footer__robot-icon {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  vertical-align: middle;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M12 2C13.1 2 14 2.9 14 4C14 5.1 13.1 6 12 6C10.9 6 10 5.1 10 4C10 2.9 10.9 2 12 2ZM21 9V7L15 1H5C3.89 1 3 1.89 3 3V7H1V9H3V14L1 16V18H3V21C3 21.55 3.45 22 4 22H5C5.55 22 6 21.55 6 21V18H18V21C18 21.55 18.45 22 19 22H20C20.55 22 21 21.55 21 21V18H23V16L21 14V9H21ZM19 9H5V4H19V9ZM19 11V14H5V11H19ZM5 16H19V19H15V20H9V19H5V16Z'/%3E%3C/svg%3E") no-repeat;
+}
+
+/* Code blocks styling */
+.code-block {
+  border-left: 4px solid var(--primary-teal);
+  background-color: #f8f9fa;
+  padding: 1rem;
+  border-radius: 0 4px 4px 0;
+}
+
+/* Tables styling */
+.table {
+  border: 1px solid var(--primary-dark-blue);
+}
+
+.table thead th {
+  background-color: var(--primary-dark-blue);
+  color: var(--text-light);
+  border-color: var(--primary-dark-blue);
+}
+
+/* Responsive design */
+@media (max-width: 996px) {
+  .col {
+    margin-bottom: 1.5rem;
+  }
+
+  .hero__title {
+    font-size: 2.5rem;
+  }
+
+  .hero__subtitle {
+    font-size: 1.3rem;
+  }
+}
+
+@media (max-width: 768px) {
+  .hero__title {
+    font-size: 2rem;
+  }
+
+  .hero__subtitle {
+    font-size: 1.1rem;
+  }
+
+  .features {
+    padding: 2rem 0;
+  }
+
+  .card {
+    min-height: auto;
+  }
+}
+
+@media (max-width: 576px) {
+  .hero__title {
+    font-size: 1.8rem;
+  }
+
+  .hero__subtitle {
+    font-size: 1rem;
+  }
+
+  .card__header h3 {
+    font-size: 1.1rem;
+  }
+}
+
+/* Animations */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.card {
+  animation: fadeInUp 0.6s ease forwards;
+}
+
+/* Gradient backgrounds */
+.gradient-background {
+  background: linear-gradient(135deg, var(--primary-dark-blue) 0%, var(--primary-teal) 100%);
+}
+
+/* Hover effects for links */
+.hover-teal {
+  transition: color 0.3s ease;
+}
+
+.hover-teal:hover {
+  color: var(--primary-teal) !important;
+}
+
+/* Section headers */
+.section-header {
+  text-align: center;
+  margin-bottom: 3rem;
+  position: relative;
+}
+
+.section-header h2 {
+  font-size: 2.5rem;
+  color: var(--primary-dark-blue);
+  margin-bottom: 1rem;
+  position: relative;
+  display: inline-block;
+}
+
+[data-theme='dark'] .section-header h2 {
+  color: var(--text-light);
+}
+
+.section-header h2::after {
+  content: '';
+  position: absolute;
+  bottom: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 80px;
+  height: 4px;
+  background: linear-gradient(90deg, var(--primary-dark-blue), var(--primary-teal));
+  border-radius: 2px;
+}
+
+/* Custom index page styling */
+.heroBanner {
+  padding: 4rem 0;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+}
+
+/* Module card specific styling */
+.module-card-logo-container {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: rgba(37, 194, 160, 0.125);
+  border: 2px solid #25c2a0;
+}
+
+/* Module-specific logo container colors */
+.module-card-ros {
+  border-color: #FF4081 !important;
+}
+
+.module-card-gazebo {
+  border-color: #2196F3 !important;
+}
+
+.module-card-isaac {
+  border-color: #4CAF50 !important;
+}
+
+.module-card-vla {
+  border-color: #FF9800 !important;
+}
+
+[data-theme='dark'] .module-card-logo-container {
+  background-color: rgba(0, 195, 255, 0.125);
+  border: 2px solid var(--primary-teal);
+}
+
+/* Module-specific title colors */
+.module-card-title-ros {
+  color: #FF4081 !important;
+}
+
+.module-card-title-gazebo {
+  color: #2196F3 !important;
+}
+
+.module-card-title-isaac {
+  color: #4CAF50 !important;
+}
+
+.module-card-title-vla {
+  color: #FF9800 !important;
+}
+
+.module-card-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+/* Responsive adjustments for module cards */
+@media (max-width: 996px) {
+  .col--3 {
+    flex: 0 0 50%;
+    max-width: 50%;
+  }
+}
+
+@media (max-width: 768px) {
+  .col--3 {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+}
